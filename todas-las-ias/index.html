@@ -165,7 +165,7 @@ $('#list').addEventListener('change', e => {
   store.set('picked', picked); renderList();
 });
 $('#find').addEventListener('input', renderList);
-const QUICK = [['Todos', ''], ['GPT', 'openai/'], ['Gemini', 'google/'], ['Grok', 'x-ai/'], ['Claude', 'claude'], ['DeepSeek', 'deepseek'], ['Llama', 'llama']];
+const QUICK = [['Todos', ''], ['GPT', 'openai/'], ['Gemini', 'google/'], ['Grok', 'x-ai/'], ['Claude', 'claude'], ['DeepSeek', 'deepseek'], ['Llama', 'llama'], ['Gratis', ':free']];
 $('#quick').innerHTML = QUICK.map(([l, q]) => `<button type="button" data-q="${q}">${l}</button>`).join('');
 $('#quick').addEventListener('click', e => { const q = e.target.dataset?.q; if (q !== undefined) { $('#find').value = q; renderList() } });
 
@@ -216,7 +216,7 @@ async function loadModels() {
       $('#chromebox').hidden = false;
       (window.claude?.use ? window.claude.use('downloads') : Promise.resolve(null)).then(d => { if (d) { dlr = d; $('#dl').hidden = false } }, () => {});
     }
-    models = (j.data || []).filter(m => (m.architecture?.output_modalities || ['text']).includes('text'))
+    models = (j.data || []).filter(m => (m.architecture?.output_modalities || ['text']).includes('text') && !/batch|guard|embed|moderat/i.test(m.id + ' ' + m.name))
       .sort((a, b) => (b.created || 0) - (a.created || 0));
     models.push(...custom.filter(id => !models.some(m => m.id === id)).map(id => ({ id, name: id + ' (manual)' })));
     $('#count').textContent = models.length;
@@ -247,7 +247,7 @@ async function loadModels() {
   }
 }
 
-async function stream(model, messages, el) {
+async function stream(model, messages, el, max = 1500) {
   if (model.startsWith('claude:')) {
     const opts = { model: model.slice(7), modelTier: 'default', cache: false, onText: ({ text }) => { el.textContent = text; scroll() } };
     try { return (await sample(messages, opts)).text }
@@ -257,11 +257,15 @@ async function stream(model, messages, el) {
   const r = await fetch(API + '/chat/completions', {
     method: 'POST',
     headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Title': 'Brain Max' },
-    body: JSON.stringify({ model, messages, stream: true })
+    body: JSON.stringify({ model, messages, stream: true, max_tokens: max })
   });
   if (!r.ok) {
     let msg = r.status + '';
     try { msg = (await r.json()).error?.message || msg } catch {}
+    // poco saldo: reintenta pidiendo una respuesta más corta
+    const n = +(msg.match(/afford (\d+)/)?.[1] || 0);
+    if (n >= 150 && n < max) return stream(model, messages, el, Math.floor(n * 0.9));
+    if (/credits|afford/i.test(msg)) throw new Error('No te alcanza el saldo de OpenRouter para este modelo. Agrega créditos en openrouter.ai/settings/credits o usa los modelos del botón Gratis.');
     throw new Error(msg);
   }
   const reader = r.body.getReader(), dec = new TextDecoder();
