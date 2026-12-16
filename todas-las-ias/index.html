@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Todas las IAs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0c0f1a;--panel:#151a2b;--line:#262d45;--ink:#eef1fa;--mute:#98a1bd;--acc:#5cf2c4;--acc2:#ff6b6b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;min-height:100vh;display:flex;flex-direction:column}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid var(--line)}
+h1{font:700 26px/1.05 "Space Grotesk",sans-serif;margin:0}
+h1 b{color:var(--acc)}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+button,select,input,textarea{font:inherit;color:inherit}
+.tab,.btn{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:10px 14px;cursor:pointer;min-height:44px}
+.tab[aria-pressed=true]{background:var(--acc);color:#05231a;border-color:var(--acc);font-weight:600}
+.btn.main{background:var(--acc);color:#05231a;border:0;font-weight:600}
+.btn:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+main{flex:1;display:grid;grid-template-columns:300px minmax(0,1fr);gap:0}
+aside{border-right:1px solid var(--line);padding:16px;display:flex;flex-direction:column;gap:14px;overflow:auto;max-height:calc(100vh - 74px)}
+aside label{font-size:13px;color:var(--mute);display:block;margin-bottom:4px}
+aside input,aside select{width:100%;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:16px}
+#list{display:flex;flex-direction:column;gap:2px;max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px;background:var(--panel)}
+#list label{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px;margin:0;padding:6px;border-radius:6px;cursor:pointer}
+#list label:hover{background:#1e2440}
+#list input{width:18px;height:18px;flex:none;accent-color:var(--acc)}
+#list small{color:var(--mute);margin-left:auto}
+.note{font-size:13px;color:var(--mute)}
+.note a{color:var(--acc)}
+#chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:13px;background:#1e2440;border-radius:20px;padding:4px 10px}
+section#work{display:flex;flex-direction:column;max-height:calc(100vh - 74px)}
+#out{flex:1;overflow:auto;padding:20px;display:flex;flex-direction:column;gap:18px}
+.turn{display:flex;flex-direction:column;gap:10px}
+.q{align-self:flex-end;background:#232b4a;border-radius:14px 14px 4px 14px;padding:10px 14px;max-width:80%;white-space:pre-wrap}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.card.fuse{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
+.card h3{margin:0;font:600 14px/1.3 Inter,sans-serif;color:var(--acc);display:flex;gap:8px;align-items:center}
+.card.fuse h3{font-size:16px}
+.card h3 span{margin-left:auto;color:var(--mute);font-weight:400;font-size:12px}
+.body{white-space:pre-wrap;overflow-wrap:anywhere}
+.body.err{color:var(--acc2)}
+.copy{align-self:flex-start;font-size:13px;padding:6px 10px;min-height:32px}
+form{display:flex;gap:10px;padding:14px 20px;border-top:1px solid var(--line)}
+textarea{flex:1;resize:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:16px;min-height:52px;max-height:200px}
+.empty{margin:auto;text-align:center;max-width:520px;color:var(--mute)}
+.empty h2{font:700 40px/1.05 "Space Grotesk",sans-serif;color:var(--ink);margin:0 0 12px}
+.empty h2 b{color:var(--acc)}
+.orb{width:150px;height:150px;margin:0 auto 20px;border-radius:50%;background:conic-gradient(#5cf2c4,#4f8cff,#ff6b6b,#ffd166,#5cf2c4);filter:blur(1px);animation:spin 9s linear infinite;mask:radial-gradient(circle,transparent 42%,#000 44%)}
+@keyframes spin{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.orb{animation:none}}
+@media(max-width:800px){main{grid-template-columns:minmax(0,1fr)}aside{border-right:0;border-bottom:1px solid var(--line);max-height:none}section#work{max-height:none;min-height:70vh}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Todas las <b>IAs</b></h1>
+  <nav>
+    <button class="tab" data-m="chat" aria-pressed="false">💬 Una IA</button>
+    <button class="tab" data-m="consejo" aria-pressed="false">👥 Consejo</button>
+    <button class="tab" data-m="fusion" aria-pressed="true">⚡ Fusión</button>
+  </nav>
+</header>
+<main>
+  <aside>
+    <div>
+      <label for="key">Clave de OpenRouter</label>
+      <input id="key" type="password" placeholder="sk-or-..." autocomplete="off">
+      <p class="note">Una sola clave = cientos de modelos. Sácala en <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. Se guarda solo en tu navegador.</p>
+    </div>
+    <div>
+      <label for="find">Modelos (<span id="count">0</span> disponibles)</label>
+      <input id="find" type="search" placeholder="Buscar: claude, gpt, gemini, grok...">
+    </div>
+    <div id="list"><p class="note">Cargando modelos…</p></div>
+    <div><label>Seleccionados</label><div id="chips"></div></div>
+    <div>
+      <label for="judge">Juez que fusiona (modo Fusión)</label>
+      <select id="judge"></select>
+    </div>
+    <p class="note" id="modeinfo"></p>
+  </aside>
+  <section id="work">
+    <div id="out">
+      <div class="empty" id="empty">
+        <div class="orb"></div>
+        <h2>Una pregunta, <b>todas las IAs</b></h2>
+        <p>Elige modelos a la izquierda y pregunta. En <b>Fusión</b> todas responden a la vez y un juez junta lo mejor de cada una en una sola respuesta.</p>
+      </div>
+    </div>
+    <form id="ask">
+      <textarea id="msg" rows="1" placeholder="Pregúntale a todas las IAs…"></textarea>
+      <button class="btn main" id="send">Enviar</button>
+    </form>
+  </section>
+</main>
+<script>
+{
+const API = 'https://openrouter.ai/api/v1';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('tli_' + k)) ?? d } catch { return d } },
+                set(k, v) { try { localStorage.setItem('tli_' + k, JSON.stringify(v)) } catch {} } };
+const INFO = {
+  chat: 'Una IA: hablas con el primer modelo seleccionado, con memoria de la conversación.',
+  consejo: 'Consejo: todas las seleccionadas responden a la vez, lado a lado.',
+  fusion: 'Fusión: todas responden y el juez crea la respuesta definitiva combinando lo mejor.'
+};
+const PROVIDERS = ['anthropic', 'openai', 'google', 'x-ai', 'deepseek', 'meta-llama', 'mistralai', 'qwen'];
+
+let models = [], picked = store.get('picked', []), mode = store.get('mode', 'fusion'), history = [];
+
+$('#key').value = store.get('key', '');
+$('#key').addEventListener('input', e => store.set('key', e.target.value.trim()));
+
+function setMode(m) {
+  mode = m; store.set('mode', m);
+  document.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m));
+  $('#modeinfo').textContent = INFO[m];
+}
+document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => setMode(b.dataset.m)));
+setMode(mode);
+
+const name = id => models.find(m => m.id === id)?.name || id;
+
+function renderList() {
+  const q = $('#find').value.toLowerCase();
+  const rows = models.filter(m => !q || (m.id + ' ' + m.name).toLowerCase().includes(q)).slice(0, 300);
+  $('#list').innerHTML = rows.map(m => `<label><input type="checkbox" value="${esc(m.id)}" ${picked.includes(m.id) ? 'checked' : ''}>${esc(m.name)}<small>${esc(m.id.split('/')[0])}</small></label>`).join('') || '<p class="note">Nada encontrado.</p>';
+  $('#chips').innerHTML = picked.map(id => `<span class="chip">${esc(name(id))}</span>`).join('') || '<span class="note">Ninguno</span>';
+}
+$('#list').addEventListener('change', e => {
+  const id = e.target.value;
+  picked = e.target.checked ? [...picked, id] : picked.filter(x => x !== id);
+  store.set('picked', picked); renderList();
+});
+$('#find').addEventListener('input', renderList);
+
+function fillJudge() {
+  const saved = store.get('judge', picked[0]);
+  $('#judge').innerHTML = models.map(m => `<option value="${esc(m.id)}" ${m.id === saved ? 'selected' : ''}>${esc(m.name)}</option>`).join('');
+}
+$('#judge').addEventListener('change', e => store.set('judge', e.target.value));
+
+async function loadModels() {
+  try {
+    const r = await fetch(API + '/models');
+    const j = await r.json();
+    models = (j.data || []).filter(m => (m.architecture?.output_modalities || ['text']).includes('text'))
+      .sort((a, b) => (b.created || 0) - (a.created || 0));
+    $('#count').textContent = models.length;
+    picked = picked.filter(id => models.some(m => m.id === id));
+    if (!picked.length) {
+      // por defecto: el modelo más nuevo de cada gran proveedor
+      picked = PROVIDERS.map(p => models.find(m => m.id.startsWith(p + '/') && !m.id.endsWith(':free'))?.id).filter(Boolean).slice(0, 6);
+      store.set('picked', picked);
+    }
+    renderList(); fillJudge();
+  } catch (e) {
+    $('#list').innerHTML = '<p class="note">No pude cargar la lista de modelos. Revisa tu conexión y recarga.</p>';
+  }
+}
+
+async function stream(model, messages, el) {
+  const key = store.get('key', '');
+  const r = await fetch(API + '/chat/completions', {
+    method: 'POST',
+    headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Title': 'Todas las IAs' },
+    body: JSON.stringify({ model, messages, stream: true })
+  });
+  if (!r.ok) {
+    let msg = r.status + '';
+    try { msg = (await r.json()).error?.message || msg } catch {}
+    throw new Error(msg);
+  }
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  let buf = '', text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split('\n'); buf = lines.pop();
+    for (const l of lines) {
+      if (!l.startsWith('data: ')) continue;
+      const d = l.slice(6).trim();
+      if (d === '[DONE]') continue;
+      try { const t = JSON.parse(d).choices?.[0]?.delta?.content; if (t) { text += t; el.textContent = text; scroll() } } catch {}
+    }
+  }
+  return text;
+}
+
+const scroll = () => { const o = $('#out'); o.scrollTop = o.scrollHeight };
+
+function card(title, fuse) {
+  const c = document.createElement('div');
+  c.className = 'card' + (fuse ? ' fuse' : '');
+  c.innerHTML = `<h3>${esc(title)}<span>pensando…</span></h3><div class="body"></div><button type="button" class="btn copy" hidden>Copiar</button>`;
+  const body = c.querySelector('.body'), tag = c.querySelector('h3 span'), btn = c.querySelector('.copy');
+  const t0 = performance.now();
+  btn.addEventListener('click', () => navigator.clipboard?.writeText(body.textContent).then(() => btn.textContent = '¡Copiado!', () => {}));
+  return { c, body, ok() { tag.textContent = ((performance.now() - t0) / 1000).toFixed(1) + ' s'; btn.hidden = false },
+           fail(e) { body.classList.add('err'); body.textContent = 'Error: ' + e.message; tag.textContent = 'falló' } };
+}
+
+async function run(q) {
+  $('#empty')?.remove();
+  const turn = document.createElement('div'); turn.className = 'turn';
+  turn.innerHTML = `<div class="q">${esc(q)}</div>`;
+  $('#out').append(turn); scroll();
+
+  if (mode === 'chat') {
+    const m = picked[0];
+    history.push({ role: 'user', content: q });
+    const k = card(name(m)); turn.append(k.c);
+    try { const a = await stream(m, history, k.body); history.push({ role: 'assistant', content: a }); k.ok() }
+    catch (e) { history.pop(); k.fail(e) }
+    return;
+  }
+
+  const grid = document.createElement('div'); grid.className = 'grid'; turn.append(grid);
+  const results = await Promise.all(picked.map(async m => {
+    const k = card(name(m)); grid.append(k.c);
+    try { const a = await stream(m, [{ role: 'user', content: q }], k.body); k.ok(); return { m, a } }
+    catch (e) { k.fail(e); return null }
+  }));
+
+  if (mode === 'fusion') {
+    const good = results.filter(Boolean);
+    if (!good.length) return;
+    const judge = $('#judge').value || good[0].m;
+    const k = card('⚡ Respuesta fusionada · juez: ' + name(judge), true);
+    turn.insertBefore(k.c, grid);
+    const prompt = `Pregunta del usuario:\n${q}\n\nVarias IAs respondieron:\n\n` +
+      good.map((r, i) => `### Respuesta ${i + 1} (${name(r.m)})\n${r.a}`).join('\n\n') +
+      `\n\nEscribe la mejor respuesta final posible en el idioma del usuario: combina los aciertos de todas, corrige errores y contradicciones, y no menciones que hubo varias respuestas.`;
+    try { await stream(judge, [{ role: 'user', content: prompt }], k.body); k.ok() } catch (e) { k.fail(e) }
+  }
+}
+
+$('#ask').addEventListener('submit', async e => {
+  e.preventDefault();
+  const q = $('#msg').value.trim();
+  if (!q) return;
+  if (!store.get('key', '')) { $('#key').focus(); $('#key').placeholder = 'Primero pega tu clave aquí'; return }
+  if (!picked.length) { $('#find').focus(); return }
+  $('#msg').value = ''; $('#send').disabled = true;
+  try { await run(q) } finally { $('#send').disabled = false; $('#msg').focus() }
+});
+$('#msg').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#ask').requestSubmit() } });
+
+loadModels();
+}
+</script>
+</body>
+</html>
