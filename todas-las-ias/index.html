@@ -186,7 +186,7 @@ async function loadModels() {
     $('#favnote').textContent = missing.length ? 'No encontré en OpenRouter: ' + missing.join(', ') + '. Agrégalo por ID abajo si sabes cuál es.' : '';
     renderList(); fillJudge();
   } catch (e) {
-    $('#list').innerHTML = '<p class="note">No pude cargar la lista de modelos. Revisa tu conexión y recarga.</p>';
+    $('#list').innerHTML = '<p class="note">No pude conectarme a OpenRouter. Si lo abriste dentro de la app de Claude o en una vista previa, ábrelo en Chrome o Safari: esas vistas no dejan conectarse a internet.</p>';
   }
 }
 
