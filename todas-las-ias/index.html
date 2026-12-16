@@ -82,6 +82,12 @@ textarea{flex:1;resize:none;background:var(--panel);border:1px solid var(--line)
     </div>
     <div id="quick"></div>
     <div id="list"><p class="note">Cargando modelos…</p></div>
+    <div id="chromebox" hidden>
+      <label>¿Quieres GPT, Gemini y Grok?</label>
+      <p class="note">Aquí dentro de Claude solo hay modelos de Claude. Toca <b>Copiar link</b>, abre <b>Chrome</b>, pega en la barra de direcciones y dale Enter.</p>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn main" id="copylink">Copiar link para Chrome</button><button type="button" class="btn" id="dl" hidden>Descargar</button></div>
+      <p class="note" id="cbmsg"></p>
+    </div>
     <div><label>Seleccionados</label><div id="chips"></div><p class="note" id="favnote"></p></div>
     <div>
       <label for="custom">Agregar modelo por ID</label>
@@ -109,6 +115,7 @@ textarea{flex:1;resize:none;background:var(--panel);border:1px solid var(--line)
 </main>
 <script>
 {
+const SRC = '<!DOCTYPE html>\n' + document.documentElement.outerHTML; // copia limpia de la app
 const API = 'https://openrouter.ai/api/v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -174,6 +181,23 @@ $('#addc').addEventListener('click', () => {
   if (!picked.includes(id)) picked.push(id);
   store.set('picked', picked); $('#custom').value = ''; renderList(); fillJudge();
 });
+// Copia de la app para abrirla en Chrome
+let dlr = null;
+async function ownHtml() {
+  try { const r = await fetch('index.html'); if (r.ok) { const t = await r.text(); if (t.includes('Todas las')) return t } } catch {}
+  return SRC;
+}
+$('#copylink').addEventListener('click', async () => {
+  const h = await ownHtml();
+  const url = 'data:text/html;base64,' + btoa(unescape(encodeURIComponent(h)));
+  try { await navigator.clipboard.writeText(url); $('#cbmsg').textContent = '¡Copiado! Ahora abre Chrome, pega en la barra de arriba y dale Enter.' }
+  catch { $('#cbmsg').textContent = 'No pude copiar. Usa el botón Descargar.' }
+});
+$('#dl').addEventListener('click', async () => {
+  try { await dlr.save({ filename: 'todas-las-ias.html', data: new Blob([await ownHtml()], { type: 'text/html' }) });
+        $('#cbmsg').textContent = 'Descargado. Abre Archivos → Descargas → todas-las-ias.html → Abrir con Chrome.' }
+  catch { $('#cbmsg').textContent = 'No se pudo descargar.' }
+});
 $('#judge').addEventListener('change', e => store.set('judge', e.target.value));
 
 async function loadModels() {
@@ -185,6 +209,8 @@ async function loadModels() {
       if (!sample) throw e;
       j = { data: CLAUDE };
       $('#keybox').hidden = true;
+      $('#chromebox').hidden = false;
+      (window.claude?.use ? window.claude.use('downloads') : Promise.resolve(null)).then(d => { if (d) { dlr = d; $('#dl').hidden = false } }, () => {});
     }
     models = (j.data || []).filter(m => (m.architecture?.output_modalities || ['text']).includes('text'))
       .sort((a, b) => (b.created || 0) - (a.created || 0));
