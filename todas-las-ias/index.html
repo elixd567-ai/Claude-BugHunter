@@ -329,7 +329,16 @@ async function run(q) {
     const prompt = `Pregunta del usuario:\n${q}\n\nVarias IAs respondieron:\n\n` +
       good.map((r, i) => `### Respuesta ${i + 1} (${name(r.m)})\n${r.a}`).join('\n\n') +
       `\n\nEscribe la mejor respuesta final posible en el idioma del usuario: combina los aciertos de todas, corrige errores y contradicciones, y no menciones que hubo varias respuestas.`;
-    try { await stream(judge, [{ role: 'user', content: prompt }], k.body); k.ok() } catch (e) { k.fail(e) }
+    // si el juez falla (p. ej. sin saldo), prueba con los modelos que sí contestaron
+    const judges = [judge, ...good.map(r => r.m).filter(m => m !== judge)];
+    let last;
+    for (const j of judges) {
+      try {
+        k.c.querySelector('h3').firstChild.textContent = '⚡ Respuesta fusionada · juez: ' + name(j);
+        await stream(j, [{ role: 'user', content: prompt }], k.body); k.ok(); last = null; break;
+      } catch (e) { last = e }
+    }
+    if (last) k.fail(last);
   }
 }
 
