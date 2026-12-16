@@ -22,9 +22,10 @@ button,select,input,textarea{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 main{flex:1;display:grid;grid-template-columns:300px minmax(0,1fr);gap:0}
 aside{border-right:1px solid var(--line);padding:16px;display:flex;flex-direction:column;gap:14px;overflow:auto;max-height:calc(100vh - 74px)}
+aside>*{flex:none}
 aside label{font-size:13px;color:var(--mute);display:block;margin-bottom:4px}
 aside input,aside select{width:100%;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:16px}
-#list{display:flex;flex-direction:column;gap:2px;max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px;background:var(--panel)}
+#list{display:flex;flex-direction:column;gap:2px;max-height:40vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px;background:var(--panel)}
 #list label{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px;margin:0;padding:6px;border-radius:6px;cursor:pointer}
 #list label:hover{background:#1e2440}
 #list input{width:18px;height:18px;flex:none;accent-color:var(--acc)}
@@ -78,7 +79,11 @@ textarea{flex:1;resize:none;background:var(--panel);border:1px solid var(--line)
       <input id="find" type="search" placeholder="Buscar: claude, gpt, gemini, grok...">
     </div>
     <div id="list"><p class="note">Cargando modelos…</p></div>
-    <div><label>Seleccionados</label><div id="chips"></div></div>
+    <div><label>Seleccionados</label><div id="chips"></div><p class="note" id="favnote"></p></div>
+    <div>
+      <label for="custom">Agregar modelo por ID</label>
+      <div style="display:flex;gap:6px"><input id="custom" placeholder="ej. openai/gpt-6.3-astra"><button type="button" class="btn" id="addc">+</button></div>
+    </div>
     <div>
       <label for="judge">Juez que fusiona (modo Fusión)</label>
       <select id="judge"></select>
@@ -112,8 +117,11 @@ const INFO = {
   fusion: 'Fusión: todas responden y el juez crea la respuesta definitiva combinando lo mejor.'
 };
 const PROVIDERS = ['anthropic', 'openai', 'google', 'x-ai', 'deepseek', 'meta-llama', 'mistralai', 'qwen'];
+// Modelos favoritos: siempre salen marcados si OpenRouter los tiene
+const FAVS = [['Fable 5.2', 'fable52'], ['GPT 6.3 Astra', 'gpt63astra']];
+const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 
-let models = [], picked = store.get('picked', []), mode = store.get('mode', 'fusion'), history = [];
+let custom = store.get('custom', []), models = [], picked = store.get('picked', []), mode = store.get('mode', 'fusion'), history = [];
 
 $('#key').value = store.get('key', '');
 $('#key').addEventListener('input', e => store.set('key', e.target.value.trim()));
@@ -145,6 +153,14 @@ function fillJudge() {
   const saved = store.get('judge', picked[0]);
   $('#judge').innerHTML = models.map(m => `<option value="${esc(m.id)}" ${m.id === saved ? 'selected' : ''}>${esc(m.name)}</option>`).join('');
 }
+$('#addc').addEventListener('click', () => {
+  const id = $('#custom').value.trim();
+  if (!id) return;
+  if (!custom.includes(id)) { custom.push(id); store.set('custom', custom) }
+  if (!models.some(m => m.id === id)) models.unshift({ id, name: id + ' (manual)' });
+  if (!picked.includes(id)) picked.push(id);
+  store.set('picked', picked); $('#custom').value = ''; renderList(); fillJudge();
+});
 $('#judge').addEventListener('change', e => store.set('judge', e.target.value));
 
 async function loadModels() {
@@ -153,6 +169,7 @@ async function loadModels() {
     const j = await r.json();
     models = (j.data || []).filter(m => (m.architecture?.output_modalities || ['text']).includes('text'))
       .sort((a, b) => (b.created || 0) - (a.created || 0));
+    models.push(...custom.filter(id => !models.some(m => m.id === id)).map(id => ({ id, name: id + ' (manual)' })));
     $('#count').textContent = models.length;
     picked = picked.filter(id => models.some(m => m.id === id));
     if (!picked.length) {
@@ -160,6 +177,13 @@ async function loadModels() {
       picked = PROVIDERS.map(p => models.find(m => m.id.startsWith(p + '/') && !m.id.endsWith(':free'))?.id).filter(Boolean).slice(0, 6);
       store.set('picked', picked);
     }
+    const missing = [];
+    for (const [label, key] of FAVS) {
+      const f = models.filter(m => !m.id.endsWith(':free') && (norm(m.id).includes(key) || norm(m.name).includes(key)));
+      if (f.length) { if (!f.some(m => picked.includes(m.id))) picked.unshift(f[0].id) } else missing.push(label);
+    }
+    store.set('picked', picked);
+    $('#favnote').textContent = missing.length ? 'No encontré en OpenRouter: ' + missing.join(', ') + '. Agrégalo por ID abajo si sabes cuál es.' : '';
     renderList(); fillJudge();
   } catch (e) {
     $('#list').innerHTML = '<p class="note">No pude cargar la lista de modelos. Revisa tu conexión y recarga.</p>';
