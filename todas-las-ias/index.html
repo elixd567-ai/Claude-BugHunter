@@ -147,7 +147,9 @@ const name = id => models.find(m => m.id === id)?.name || id;
 function renderList() {
   const q = $('#find').value.toLowerCase();
   const rows = models.filter(m => !q || (m.id + ' ' + m.name).toLowerCase().includes(q)).slice(0, 300);
-  $('#list').innerHTML = rows.map(m => `<label><input type="checkbox" value="${esc(m.id)}" ${picked.includes(m.id) ? 'checked' : ''}>${esc(m.name)}<small>${esc(m.id.split(/[/:]/)[0])}</small></label>`).join('') || '<p class="note">Nada encontrado.</p>';
+  $('#list').innerHTML = rows.map(m => `<label><input type="checkbox" value="${esc(m.id)}" ${picked.includes(m.id) ? 'checked' : ''}>${esc(m.name)}<small>${esc(m.id.split(/[/:]/)[0])}</small></label>`).join('') || (sample && /openai|google|x-ai|deepseek|llama|gpt|gemini|grok/.test(q)
+    ? '<p class="note"><b>Aquí dentro de Claude solo funcionan modelos de Claude.</b> Para GPT, Gemini, Grok y las demás: descarga el archivo index.html que te mandó Claude, ábrelo con <b>Chrome</b> (Archivos → Descargas → mantener presionado → Abrir con → Chrome) y pega tu clave de OpenRouter.</p>'
+    : '<p class="note">Nada encontrado.</p>');
   $('#chips').innerHTML = picked.map(id => `<span class="chip">${esc(name(id))}</span>`).join('') || '<span class="note">Ninguno</span>';
 }
 $('#list').addEventListener('change', e => {
@@ -189,7 +191,7 @@ async function loadModels() {
     models.push(...custom.filter(id => !models.some(m => m.id === id)).map(id => ({ id, name: id + ' (manual)' })));
     $('#count').textContent = models.length;
     picked = picked.filter(id => models.some(m => m.id === id));
-    if (!picked.length && sample) { picked = CLAUDE.map(m => m.id); store.set('picked', picked) }
+    if (sample && picked.length < 2) { picked = CLAUDE.map(m => m.id); store.set('picked', picked) }
     if (!picked.length) {
       // por defecto: el modelo más nuevo de cada gran proveedor
       picked = PROVIDERS.map(p => models.find(m => m.id.startsWith(p + '/') && !m.id.endsWith(':free'))?.id).filter(Boolean).slice(0, 6);
