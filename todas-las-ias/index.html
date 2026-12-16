@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Todas las IAs</title>
-<meta name="claude:search" content="Chat que junta muchas IAs en una sola app. Haces una pregunta y varios modelos contestan a la vez, lado a lado, o un modelo juez fusiona sus respuestas en una sola. Funciona con modelos de Claude dentro de Claude y con cientos de modelos vía OpenRouter en el navegador. Parecido a un comparador o agregador de chatbots.">
+<title>Brain Max</title>
+<meta name="claude:search" content="Brain Max: chat que junta muchas IAs en una sola app. Haces una pregunta y varios modelos contestan a la vez, lado a lado, o un modelo juez fusiona sus respuestas en una sola. Funciona con modelos de Claude dentro de Claude y con cientos de modelos vía OpenRouter en el navegador. Parecido a un comparador o agregador de chatbots.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#0c0f1a;--panel:#151a2b;--line:#262d45;--ink:#eef1fa;--mute:#98a1bd;--acc:#5cf2c4;--acc2:#ff6b6b}
+:root{color-scheme:dark;--bg:#000;--panel:#0e0e0e;--line:#262626;--ink:#f2f2f2;--mute:#9a9a9a;--acc:#5cf2c4;--acc2:#ff6b6b}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;min-height:100vh;display:flex;flex-direction:column}
 header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid var(--line)}
@@ -28,18 +28,18 @@ aside label{font-size:13px;color:var(--mute);display:block;margin-bottom:4px}
 aside input,aside select{width:100%;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:16px}
 #list{display:flex;flex-direction:column;gap:2px;max-height:40vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px;background:var(--panel)}
 #list label{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px;margin:0;padding:6px;border-radius:6px;cursor:pointer}
-#list label:hover{background:#1e2440}
+#list label:hover{background:#1c1c1c}
 #list input{width:18px;height:18px;flex:none;accent-color:var(--acc)}
 #list small{color:var(--mute);margin-left:auto}
 .note{font-size:13px;color:var(--mute)}
 .note a{color:var(--acc)}
 #chips,#quick{display:flex;flex-wrap:wrap;gap:6px}
 #quick button{border:1px solid var(--line);background:var(--panel);border-radius:20px;padding:6px 12px;min-height:36px;font-size:14px;cursor:pointer}
-.chip{font-size:13px;background:#1e2440;border-radius:20px;padding:4px 10px}
+.chip{font-size:13px;background:#1c1c1c;border-radius:20px;padding:4px 10px}
 section#work{display:flex;flex-direction:column;max-height:calc(100vh - 74px)}
 #out{flex:1;overflow:auto;padding:20px;display:flex;flex-direction:column;gap:18px}
 .turn{display:flex;flex-direction:column;gap:10px}
-.q{align-self:flex-end;background:#232b4a;border-radius:14px 14px 4px 14px;padding:10px 14px;max-width:80%;white-space:pre-wrap}
+.q{align-self:flex-end;background:#1f1f1f;border-radius:14px 14px 4px 14px;padding:10px 14px;max-width:80%;white-space:pre-wrap}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
 .card.fuse{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
@@ -62,7 +62,7 @@ textarea{flex:1;resize:none;background:var(--panel);border:1px solid var(--line)
 </head>
 <body>
 <header>
-  <h1>Todas las <b>IAs</b></h1>
+  <h1>Brain <b>Max</b></h1>
   <nav>
     <button class="tab" data-m="chat" aria-pressed="false">💬 Una IA</button>
     <button class="tab" data-m="consejo" aria-pressed="false">👥 Consejo</button>
@@ -184,7 +184,7 @@ $('#addc').addEventListener('click', () => {
 // Copia de la app para abrirla en Chrome
 let dlr = null;
 async function ownHtml() {
-  try { const r = await fetch('index.html'); if (r.ok) { const t = await r.text(); if (t.includes('Todas las')) return t } } catch {}
+  try { const r = await fetch('index.html'); if (r.ok) { const t = await r.text(); if (t.includes('Brain Max')) return t } } catch {}
   return SRC;
 }
 $('#copylink').addEventListener('click', async () => {
@@ -192,7 +192,7 @@ $('#copylink').addEventListener('click', async () => {
   // comprimido para que quepa en la barra de Chrome
   const gz = new Uint8Array(await new Response(new Blob([h]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
   let bin = ''; for (const x of gz) bin += String.fromCharCode(x);
-  const loader = `<meta charset=utf-8><title>Todas las IAs</title><script>fetch('data:;base64,${btoa(bin)}').then(r=>new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text()).then(t=>{document.open();document.write(t);document.close()})<\/script>`;
+  const loader = `<meta charset=utf-8><title>Brain Max</title><script>fetch('data:;base64,${btoa(bin)}').then(r=>new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text()).then(t=>{document.open();document.write(t);document.close()})<\/script>`;
   const url = 'data:text/html,' + encodeURIComponent(loader);
   try { await navigator.clipboard.writeText(url); $('#cbmsg').textContent = '¡Copiado! Ahora abre Chrome, pega en la barra de arriba y dale Enter.' }
   catch { $('#cbmsg').textContent = 'No pude copiar. Usa el botón Descargar.' }
@@ -256,7 +256,7 @@ async function stream(model, messages, el) {
   const key = store.get('key', '');
   const r = await fetch(API + '/chat/completions', {
     method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Title': 'Todas las IAs' },
+    headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Title': 'Brain Max' },
     body: JSON.stringify({ model, messages, stream: true })
   });
   if (!r.ok) {
