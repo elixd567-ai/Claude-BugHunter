@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Todas las IAs</title>
+<meta name="claude:search" content="Chat que junta muchas IAs en una sola app. Haces una pregunta y varios modelos contestan a la vez, lado a lado, o un modelo juez fusiona sus respuestas en una sola. Funciona con modelos de Claude dentro de Claude y con cientos de modelos vía OpenRouter en el navegador. Parecido a un comparador o agregador de chatbots.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -69,7 +70,7 @@ textarea{flex:1;resize:none;background:var(--panel);border:1px solid var(--line)
 </header>
 <main>
   <aside>
-    <div>
+    <div id="keybox">
       <label for="key">Clave de OpenRouter</label>
       <input id="key" type="password" placeholder="sk-or-..." autocomplete="off">
       <p class="note">Una sola clave = cientos de modelos. Sácala en <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. Se guarda solo en tu navegador.</p>
@@ -119,6 +120,11 @@ const INFO = {
 const PROVIDERS = ['anthropic', 'openai', 'google', 'x-ai', 'deepseek', 'meta-llama', 'mistralai', 'qwen'];
 // Modelos favoritos: siempre salen marcados si OpenRouter los tiene
 const FAVS = [['Fable 5.2', 'fable52'], ['GPT 6.3 Astra', 'gpt63astra']];
+// Dentro de la app de Claude: modelos de Claude sin clave
+const CLAUDE = [['claude-fable-5-2', 'Claude Fable 5.2'], ['claude-opus-5-5', 'Claude Opus 5.5'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5'], ['claude-haiku-5-5', 'Claude Haiku 5.5']]
+  .map(([id, name], i) => ({ id: 'claude:' + id, name, created: 10 - i }));
+const sampleP = (window.claude?.use ? window.claude.use('sample') : Promise.resolve(null)).catch(() => null);
+let sample = null;
 const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 
 let custom = store.get('custom', []), models = [], picked = store.get('picked', []), mode = store.get('mode', 'fusion'), history = [];
@@ -139,7 +145,7 @@ const name = id => models.find(m => m.id === id)?.name || id;
 function renderList() {
   const q = $('#find').value.toLowerCase();
   const rows = models.filter(m => !q || (m.id + ' ' + m.name).toLowerCase().includes(q)).slice(0, 300);
-  $('#list').innerHTML = rows.map(m => `<label><input type="checkbox" value="${esc(m.id)}" ${picked.includes(m.id) ? 'checked' : ''}>${esc(m.name)}<small>${esc(m.id.split('/')[0])}</small></label>`).join('') || '<p class="note">Nada encontrado.</p>';
+  $('#list').innerHTML = rows.map(m => `<label><input type="checkbox" value="${esc(m.id)}" ${picked.includes(m.id) ? 'checked' : ''}>${esc(m.name)}<small>${esc(m.id.split(/[/:]/)[0])}</small></label>`).join('') || '<p class="note">Nada encontrado.</p>';
   $('#chips').innerHTML = picked.map(id => `<span class="chip">${esc(name(id))}</span>`).join('') || '<span class="note">Ninguno</span>';
 }
 $('#list').addEventListener('change', e => {
@@ -165,13 +171,20 @@ $('#judge').addEventListener('change', e => store.set('judge', e.target.value));
 
 async function loadModels() {
   try {
-    const r = await fetch(API + '/models');
-    const j = await r.json();
+    let j;
+    try { const r = await fetch(API + '/models'); j = await r.json() }
+    catch (e) {
+      sample = await sampleP;
+      if (!sample) throw e;
+      j = { data: CLAUDE };
+      $('#keybox').hidden = true;
+    }
     models = (j.data || []).filter(m => (m.architecture?.output_modalities || ['text']).includes('text'))
       .sort((a, b) => (b.created || 0) - (a.created || 0));
     models.push(...custom.filter(id => !models.some(m => m.id === id)).map(id => ({ id, name: id + ' (manual)' })));
     $('#count').textContent = models.length;
     picked = picked.filter(id => models.some(m => m.id === id));
+    if (!picked.length && sample) { picked = CLAUDE.map(m => m.id); store.set('picked', picked) }
     if (!picked.length) {
       // por defecto: el modelo más nuevo de cada gran proveedor
       picked = PROVIDERS.map(p => models.find(m => m.id.startsWith(p + '/') && !m.id.endsWith(':free'))?.id).filter(Boolean).slice(0, 6);
@@ -183,7 +196,7 @@ async function loadModels() {
       if (f.length) { if (!f.some(m => picked.includes(m.id))) picked.unshift(f[0].id) } else missing.push(label);
     }
     store.set('picked', picked);
-    $('#favnote').textContent = missing.length ? 'No encontré en OpenRouter: ' + missing.join(', ') + '. Agrégalo por ID abajo si sabes cuál es.' : '';
+    $('#favnote').textContent = missing.length && sample ? 'Dentro de Claude solo hay modelos de Claude. Para ' + missing.join(', ') + ' y las demás IAs, abre este archivo en Chrome.' : missing.length ? 'No encontré en OpenRouter: ' + missing.join(', ') + '. Agrégalo por ID abajo si sabes cuál es.' : '';
     renderList(); fillJudge();
   } catch (e) {
     $('#list').innerHTML = '<p class="note">No pude conectarme a OpenRouter. Si lo abriste dentro de la app de Claude o en una vista previa, ábrelo en Chrome o Safari: esas vistas no dejan conectarse a internet.</p>';
@@ -191,6 +204,11 @@ async function loadModels() {
 }
 
 async function stream(model, messages, el) {
+  if (model.startsWith('claude:')) {
+    const opts = { model: model.slice(7), modelTier: 'default', cache: false, onText: ({ text }) => { el.textContent = text; scroll() } };
+    try { return (await sample(messages, opts)).text }
+    catch (e) { throw new Error(e?.message || e?.code || 'Claude no respondió') }
+  }
   const key = store.get('key', '');
   const r = await fetch(API + '/chat/completions', {
     method: 'POST',
@@ -271,7 +289,7 @@ $('#ask').addEventListener('submit', async e => {
   e.preventDefault();
   const q = $('#msg').value.trim();
   if (!q) return;
-  if (!store.get('key', '')) { $('#key').focus(); $('#key').placeholder = 'Primero pega tu clave aquí'; return }
+  if (!sample && !store.get('key', '')) { $('#key').focus(); $('#key').placeholder = 'Primero pega tu clave aquí'; return }
   if (!picked.length) { $('#find').focus(); return }
   $('#msg').value = ''; $('#send').disabled = true;
   try { await run(q) } finally { $('#send').disabled = false; $('#msg').focus() }
