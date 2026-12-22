@@ -9,7 +9,7 @@ onmessage = async ({ data: m }) => {
       postMessage({ type: 'ready' });
     } else {
       ts = Math.max(ts + 1, performance.now()); const r = lm.detectForVideo(m.img, ts); m.img.close();
-      postMessage({ type: 'body', pts: r.landmarks[0] || null });
+      postMessage({ type: 'body', pts: r.landmarks[0] || null, t: m.t });
     }
   } catch (e) { m.img?.close?.(); postMessage({ type: 'error', message: String(e?.message || e) }); }
 };

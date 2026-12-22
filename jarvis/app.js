@@ -396,7 +396,7 @@ async function ask(raw) {
 }
 function frame(w = 768) {
   const c = el('canvas'); c.width = w; c.height = Math.round(w * cam.videoHeight / cam.videoWidth);
-  const x = c.getContext('2d'); x.translate(w, 0); x.scale(-1, 1); x.drawImage(cam, 0, 0, w, c.height); return c;
+  const x = c.getContext('2d'); x.translate(w, 0); x.scale(-1, 1); x.drawImage(view(), 0, 0, w, c.height); return c;
 }
 const toBlob = (c, type = 'image/jpeg') => new Promise(r => c.toBlob(r, type, .9));
 async function look(raw = '¿Qué ves?') {
@@ -565,7 +565,7 @@ const BUILD = {
     const api = {
       shoot() { if (!S.camera) return say('No tengo cámara ahora mismo.'); shot = null; ui(); at = performance.now() + 3000; },
       tick() {
-        const src = shot || (S.camera && cam.videoWidth ? cam : null);
+        const src = shot || (S.camera && cam.videoWidth ? view() : null);
         x.fillStyle = '#04101f'; x.fillRect(0, 0, 640, 480);
         if (!src) { x.fillStyle = '#86b4cf'; x.font = '500 30px "Chakra Petch",sans-serif'; x.textAlign = 'center'; x.fillText('Sin cámara', 320, 250); return; }
         const w = shot ? shot.width : cam.videoWidth, h = shot ? shot.height : cam.videoHeight, k = Math.max(640 / w, 480 / h);
@@ -715,7 +715,7 @@ function track(res, t) {
     if (!h) { h = { id: 'h' + ++hid, hand: true, fx: new Smooth(), fy: new Smooth(), x: rx, y: ry, tx: rx, ty: ry, vx: 0, vy: 0, seen: t }; fresh = true; hands.push(h); }
     const gap = Math.max(16, t - h.seen), nx = h.fx.go(rx, t), ny = h.fy.go(ry, t);
     if (!fresh) { h.vx = h.vx * .4 + (nx - h.tx) / gap * .6; h.vy = h.vy * .4 + (ny - h.ty) / gap * .6; }
-    h.pts = pts; h.rx = rx; h.ry = ry; h.tx = nx; h.ty = ny; h.gap = gap; h.seen = t;
+    h.pts = pts; (h.log ??= []).push({ t, pts }); if (h.log.length > 10) h.log.shift(); h.rx = rx; h.ry = ry; h.tx = nx; h.ty = ny; h.gap = gap; h.seen = t;
     h.ratio = d(4, 8) / Math.max(d(0, 9), d(5, 17) * 1.4, 1);
     const shoot = suit.on && suit.p > .2 && suit.gesture(h, t); if (shoot && !h.pinch) { suit.fire(h, t); zap(); }
     if (!h.pinch && h.ratio < .27 && !(suit.on && h.fold)) { // con el traje, el puno carga el rayo y no agarra
@@ -735,17 +735,18 @@ const BONES = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 13, 17, 0], [9, 10, 11, 
 function drawHands(t) {
   front.clearRect(0, 0, W, H); suit.beams(front, W, H, t, lite);
   for (const h of hands) {
+    const seen = suit.active && h.glove, cx = seen ? (h.glove[4].x + h.glove[8].x) / 2 : h.x, cy = seen ? (h.glove[4].y + h.glove[8].y) / 2 : h.y;
     const col = h.pinch ? C.green : C.blue; front.strokeStyle = col; front.shadowColor = col; front.shadowBlur = lite ? 0 : 12; const ox = h.x - h.rx, oy = h.y - h.ry; // el esqueleto se mueve con el cursor
     if (S.holo && !suit.active) { front.globalAlpha = .4; front.lineWidth = 1.5; for (const b of BONES) { front.beginPath(); b.forEach((i, n) => front[n ? 'lineTo' : 'moveTo'](h.pts[i].x + ox, h.pts[i].y + oy)); front.stroke(); } }
     front.globalAlpha = 1; front.lineWidth = 3; const r = h.pinch ? 11 : 13 + Math.min(1, h.ratio) * 12; front.beginPath();
-    for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + (calm ? 0 : t / 900); front[i ? 'lineTo' : 'moveTo'](h.x + Math.cos(a) * r, h.y + Math.sin(a) * r); }
-    front.closePath(); front.stroke(); front.fillStyle = col; front.beginPath(); front.arc(h.x, h.y, 4, 0, 7); front.fill();
+    for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + (calm ? 0 : t / 900); front[i ? 'lineTo' : 'moveTo'](cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
+    front.closePath(); front.stroke(); front.fillStyle = col; front.beginPath(); front.arc(cx, cy, 4, 0, 7); front.fill();
   }
   front.shadowBlur = 0;
 }
 
 /* ---------- traje ---------- */
-const suit = new Armor(), skin = $('#suit').getContext('2d'); let poser, poseBusy = false, poseT = 0, poseLoad;
+const suit = new Armor(), skin = $('#suit').getContext('2d'); let poser, poseBusy = false, poseT = 0, poseLoad, bodyN = 0, drawN = 0, handT = 0, backT = 0, heavy = 0, thin = 1;
 suit.onclose = () => { servo(false); if (!S.speaking) say('Propulsores listos.'); beep(200, 900, .35, .07, 'triangle'); };
 const servo = up => { beep(up ? 160 : 420, up ? 420 : 160, .28, .05, 'sawtooth'); setTimeout(() => beep(90, 60, .12, .12, 'square'), 260); };
 function zap(big) { // carga y descarga del rayo
@@ -759,7 +760,7 @@ function loadPose() {
     const w = new Worker(new URL('pose-worker.js', import.meta.url)); let ready = false;
     const bad = m => { console.warn('cuerpo', m); poseBusy = false; if (!ready) { w.terminate(); poseLoad = null; no(Error(m)); } };
     w.onerror = e => bad(e.message || 'worker');
-    w.onmessage = ({ data: m }) => { if (m.type === 'ready') { ready = true; poser = w; ok(); } else if (m.type === 'error') bad(m.message); else { poseBusy = false; suit.feed(m.pts && toScreen(m.pts), performance.now()); } };
+    w.onmessage = ({ data: m }) => { if (m.type === 'ready') { ready = true; poser = w; ok(); } else if (m.type === 'error') bad(m.message); else { poseBusy = false; bodyN++; const now = performance.now(); bodyLag += (Math.min(400, now - m.t) - bodyLag) * .15; if (lastBody && m.t - lastBody < 600) bodyGap += (m.t - lastBody - bodyGap) * .15; lastBody = m.t; suit.feed(m.pts && toScreen(m.pts), m.t); } };
     w.postMessage({ type: 'init', base: new URL('lib/', import.meta.url).href });
   });
 }
@@ -772,7 +773,21 @@ async function suitUp(on) {
   try { await loadPose(); } catch { caption('No pude cargar el seguimiento del cuerpo. Solo tendrás los guantes.'); }
   if (!want) return; suit.wear(true); [0, 420, 800, 1250, 1700, 2100].forEach((d, i) => setTimeout(() => { if (suit.on) { beep(130 + i * 35, 70, .1, .12, 'square'); beep(500 + i * 130, 900 + i * 160, .16, .03, 'sawtooth'); } }, d));
 }
-async function sendPose(t) { poseBusy = true; poseT = t; try { const img = await shot(); poser.postMessage({ type: 'frame', img }, [img]); } catch { poseBusy = false; } }
+// Mientras tienes el traje se muestra la imagen de hace un instante, con el cuerpo de esa misma imagen.
+const film = $('#film').getContext('2d'), reel = []; let camT = 0, filmTime = -1, shown = null, delay = 140, bodyLag = 80, bodyGap = 60, lastBody = 0;
+function record(t) { // una copia por imagen nueva de la camara
+  if (cam.readyState < 2 || cam.currentTime === filmTime) return; filmTime = cam.currentTime; camT = t; if (!suit.active) { reel.length = 0; shown = null; return; }
+  const f = reel.length < 12 ? { c: document.createElement('canvas') } : reel.shift(), w = cam.videoWidth, h = cam.videoHeight; if (f.c.width !== w || f.c.height !== h) { f.c.width = w; f.c.height = h; f.x = f.c.getContext('2d', { alpha: false }); }
+  f.x.drawImage(cam, 0, 0); f.t = t; reel.push(f);
+}
+function project(t) { // devuelve true si cambio la imagen
+  const goal = Math.min(260, Math.max(70, bodyLag + bodyGap * .7)); delay += (goal - delay) * .03;
+  let f = reel[0]; for (const q of reel) if (q.t <= t - delay) f = q; if (!f || f === shown && f.t === shownT) return false; shown = f; shownT = f.t;
+  const w = f.c.width, h = f.c.height, k = Math.max(W / w, H / h); film.save(); film.translate(W, 0); film.scale(-1, 1); film.drawImage(f.c, (W - w * k) / 2, (H - h * k) / 2, w * k, h * k); film.restore(); return true;
+}
+let shownT = 0;
+const view = () => suit.active && shown ? shown.c : cam;
+async function sendPose(t) { poseBusy = true; poseT = t; try { const at = camT, img = await shot(320); poser.postMessage({ type: 'frame', img, t: at }, [img]); } catch { poseBusy = false; } }
 
 /* ---------- nucleo ---------- */
 function reactor(x, cx, cy, R, t, col, f = 1) {
@@ -792,31 +807,38 @@ function drawBack(t) {
 /* ---------- bucle ---------- */
 let prev = 0, statT = 0;
 function stats() {
-  const up = Math.floor((Date.now() - S.t0) / 1000), v = { Hora: new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', hour12: false }), Batería: batt ? Math.round(batt.level * 100) + ' %' : 'sin dato', Red: navigator.onLine ? 'conectada' : 'sin red', Procesador: (navigator.hardwareConcurrency || '?') + ' núcleos', Cámara: S.camera ? (S.cam || 0) + ' fps' : 'apagada', 'Seguir manos': S.camera ? S.fps + ' por s' : 'apagado', Manos: hands.length + ' de ' + maxHands, Voz: S.voice ? 'escuchando' : 'apagada', Sesión: Math.floor(up / 60) + ':' + String(up % 60).padStart(2, '0') };
+  const up = Math.floor((Date.now() - S.t0) / 1000), v = { Hora: new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', hour12: false }), Batería: batt ? Math.round(batt.level * 100) + ' %' : 'sin dato', Red: navigator.onLine ? 'conectada' : 'sin red', Procesador: (navigator.hardwareConcurrency || '?') + ' núcleos', Cámara: S.camera ? (S.cam || 0) + ' fps' : 'apagada', 'Seguir manos': S.camera ? S.fps + ' por s' : 'apagado', Manos: hands.length + ' de ' + maxHands, ...(suit.active ? { Traje: (S.body || 0) + ' por s', Pantalla: (S.draw60 || 0) + ' fps' } : {}), Voz: S.voice ? 'escuchando' : 'apagada', Sesión: Math.floor(up / 60) + ':' + String(up % 60).padStart(2, '0') };
   $('#stats').replaceChildren(...Object.entries(v).flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
-  const s = $('#state'); s.textContent = !S.camera ? 'Ratón o dedo' : hands.length ? hands.length === 1 ? '1 mano' : '2 manos' : 'Muéstrame las manos'; s.classList.toggle('on', hands.length > 0);
+  const s = $('#state'); s.textContent = !S.camera ? 'Ratón o dedo' : hands.length ? hands.length === 1 ? '1 mano' : '2 manos' : 'Muéstrame las manos'; if (suit.active) s.textContent = `Traje ${S.body || 0}/s, pantalla ${S.draw60 || 0} fps`; s.classList.toggle('on', hands.length > 0);
 }
 function loop(t) {
   requestAnimationFrame(loop); const dt = Math.min(100, t - prev); prev = t;
   if (!S.awake) return bootDraw(t);
+  if (S.camera) record(t);
   if (S.camera && cam.readyState > 1 && cam.currentTime !== lastTime) {
-    const free = pool.find(q => !q.busy);
-    if (free) { lastTime = cam.currentTime; send(free); }
+    // con el traje, un solo detector de manos y con pausas: el cuerpo va primero
+    const free = !suit.active ? pool.find(q => !q.busy) : t - handT > (hands.length ? 45 : 160) && !pool[0]?.busy ? pool[0] : null;
+    if (free) { handT = t; lastTime = cam.currentTime; send(free); }
     else if (lm && !pool.length && !busy) { lastTime = cam.currentTime; detectHere(); }
   }
-  if (t - fpsT > 1000) { const d = t - fpsT; S.fps = Math.round(fpsN * 1000 / d); S.cam = Math.round(camN * 1000 / d); fpsN = camN = 0; fpsT = t; if (!lite && S.camera && (slow = S.fps < 12 ? slow + 1 : 0) > 3) goLite(); }
+  if (t - fpsT > 1000) { const d = t - fpsT; S.fps = Math.round(fpsN * 1000 / d); S.cam = Math.round(camN * 1000 / d); S.body = Math.round(bodyN * 1000 / d); S.draw60 = Math.round(drawN * 1000 / d); fpsN = camN = bodyN = drawN = 0; fpsT = t;
+    if (suit.active && !document.hidden) { heavy = S.draw60 < 28 ? heavy + 1 : 0; if (heavy >= 3 && thin > .7) { heavy = 0; thin -= .15; goLite(); } } if (!lite && S.camera && (slow = S.fps < 12 ? slow + 1 : 0) > 3) goLite(); }
   glide(dt, t);
-  if (suit.active) { if (poser && !poseBusy && S.camera && cam.readyState > 1 && t - poseT > 55) sendPose(t); suit.step(dt, t); suit.draw(skin, W, H, t, hands); }
+  stage.classList.toggle('suited', suit.active && !!shown);
+  if (suit.active) {
+    if (poser && !poseBusy && S.camera && camT !== poseT) sendPose(camT);
+    const moving = suit.p < 1 || Math.abs(suit.mask - suit.maskTo) > .004; suit.step(dt, t); if (project(t) || moving || !shown) suit.draw(skin, W, H, shown ? shown.t : t, hands);
+  }
   for (const p of panels.values()) p.api.tick?.(dt);
-  drawBack(t); drawHands(t); if (t - statT > 500) { statT = t; stats(); }
+  drawN++; if (!suit.active || t - backT > 90) { backT = t; drawBack(t); } drawHands(t); if (t - statT > 500) { statT = t; stats(); }
 }
-async function shot() { // imagen chica: el modelo solo usa 192 a 224 px
-  const w = 384, h = Math.round(w * cam.videoHeight / cam.videoWidth);
+async function shot(w = 384) { // imagen chica: el modelo solo usa 192 a 224 px
+  const h = Math.round(w * cam.videoHeight / cam.videoWidth);
   return createImageBitmap(cam, { resizeWidth: w, resizeHeight: h, resizeQuality: 'low' });
 }
 async function send(q) {
   q.busy = true;
-  try { const t = performance.now(), img = await shot(); q.w.postMessage({ type: 'frame', img, t }, [img]); } catch { q.busy = false; }
+  try { const t = camT || performance.now(), img = await shot(); q.w.postMessage({ type: 'frame', img, t }, [img]); } catch { q.busy = false; }
 }
 async function detectHere() { // respaldo sin hilo aparte
   busy = true;
@@ -827,9 +849,9 @@ function setHands(n) { maxHands = n; store.set('manos', n); for (const q of pool
 function goLite() { // equipo lento: menos pixeles para camara y dibujo
   lite = true; stage.classList.add('lite'); size(); cam.srcObject?.getVideoTracks()[0]?.applyConstraints({ width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } }).catch(() => {});
 }
-function size() {
-  W = stage.clientWidth; H = stage.clientHeight; const r = lite ? 1 : Math.min(1.5, devicePixelRatio || 1);
-  for (const x of [back, front, ink, skin]) { x.canvas.width = W * r; x.canvas.height = H * r; x.setTransform(r, 0, 0, r, 0, 0); }
+function size() { shownT = 0;
+  W = stage.clientWidth; H = stage.clientHeight; const full = lite ? 1 : Math.min(1.5, devicePixelRatio || 1);
+  for (const x of [back, front, ink, skin, film]) { const r = x === skin || x === front || x === film ? full * thin : full; x.canvas.width = W * r; x.canvas.height = H * r; x.setTransform(r, 0, 0, r, 0, 0); }
   for (const p of panels.values()) { p.x = Math.min(W - 40, p.x); p.y = Math.min(H - 60, p.y); place(p); }
 }
 addEventListener('resize', size);
