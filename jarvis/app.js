@@ -47,7 +47,7 @@ function beep(f = 660, f2 = f, d = .09, v = .05, type = 'sine') {
 
 /* ---------- capacidades de claude.ai (null fuera de ahi) ---------- */
 const cap = {};
-for (const n of ['permissions', 'tts', 'sample', 'downloads']) window.claude?.use?.(n).then(v => { cap[n] = v; }, () => {});
+for (const n of ['permissions', 'dictation', 'tts', 'sample', 'downloads']) window.claude?.use?.(n).then(v => { cap[n] = v; }, () => {});
 async function save(filename, blob) {
   if (window.claude?.use) {
     if (!cap.downloads) return say('Aquí no puedo guardar archivos.');
@@ -66,6 +66,7 @@ const ACCESS = [
 ];
 async function access(n) { // ok | ask | denied | none | wait
   if (n === 'camera' && S.camera || n === 'speech' && S.voice) return 'ok';
+  if (n === 'speech' && cap.dictation) { let d; try { d = await cap.permissions?.state('dictation'); } catch { /* sin dato */ } if (d !== 'unavailable') return d === 'granted' ? 'ok' : d === 'denied' ? 'denied' : 'ask'; }
   if (n === 'speech' && !SR) return 'none';
   if (n === 'camera' && !navigator.mediaDevices?.getUserMedia) return 'none';
   let st; try { st = await cap.permissions?.state(n); } catch { /* sin dato */ }
@@ -85,15 +86,17 @@ async function access(n) { // ok | ask | denied | none | wait
 async function request(names) { // un solo aviso para todo lo que falte
   for (let i = 0; i < 15 && window.claude?.use && cap.permissions === undefined; i++) await wait(100);
   if (!cap.permissions) return;
-  const need = []; for (const n of names) if (await access(n) === 'ask' && await Promise.resolve(cap.permissions.state(n)).catch(() => '') !== 'granted') need.push(n); // si claude.ai ya lo dio, falta solo el navegador
+  const need = []; // si claude.ai ya lo dio, falta solo el navegador
+  for (const n of names) { try { if (!['granted', 'denied', 'unavailable', undefined].includes(await cap.permissions.state(n))) need.push(n); } catch { /* no existe aqui */ } }
   if (!need.length) return;
   try { sessionStorage.setItem('jarvis.back', '1'); } catch { /* solo es un aviso */ }
   try { await cap.permissions.request(need); } catch (e) { console.warn('permiso', e); }
 }
+const wanted = () => ['camera', 'sample', ...(cap.dictation ? [] : ['speech', 'microphone'])];
 async function allow(n) {
+  if (n === 'speech') return await listen() ? '' : micWhy; // el dictado debe arrancar directo del toque
   await request([n]);
   if (n === 'camera') { try { await openCamera(); if (S.awake) await loadHands(); } catch (e) { return cameraWhy(e); } }
-  if (n === 'speech' && !S.voice && !await listen()) return 'No tengo acceso al micrófono.';
   if (n === 'sample' && cap.sample && await access(n) === 'ask') { try { await cap.sample('Responde solo: listo', { modelTier: 'quick' }); okSample = true; } catch { return 'Claude no quedó permitido.'; } }
   return '';
 }
@@ -142,37 +145,77 @@ async function say(text, { heard, sources } = {}) {
     if (cap.tts) await cap.tts.speak(text.slice(0, 1900), { voice: 'rounded' }).catch(e => { if (id === sayId && e?.code !== 'viewer_stopped') return localVoice(text); });
     else await localVoice(text);
   } catch { /* el texto queda en pantalla */ }
-  if (id === sayId) { S.speaking = false; muteUntil = performance.now() + 500; }
+  if (id === sayId) { S.speaking = false; muteUntil = performance.now() + (cap.dictation ? 1100 : 500); }
 }
 function hush(end = true) { if (end) { sayId++; S.speaking = false; } try { cap.tts?.stop()?.catch?.(() => {}); window.speechSynthesis?.cancel(); } catch { /* nada que callar */ } }
 
 /* ---------- voz de entrada ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec, wantMic = false;
-function micUI() { $('#mic').setAttribute('aria-pressed', S.voice); $('#mic').textContent = S.voice ? 'Te escucho' : 'Micrófono'; }
-function listen() {
-  return new Promise(done => {
-    if (!SR) return done(false);
-    wantMic = true;
-    rec = new SR(); rec.lang = 'es-MX'; rec.continuous = true; rec.interimResults = true;
-    let fails = 0;
-    rec.onstart = () => { S.voice = true; micUI(); done(true); };
-    rec.onerror = e => { if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(e.error)) { wantMic = false; done(false); } else if (e.error === 'network') fails++; };
-    rec.onend = () => {
-      S.voice = false;
-      if (wantMic && fails < 5) setTimeout(() => { try { rec.start(); } catch { /* ya activo */ } }, 250);
-      else { wantMic = false; micUI(); done(false); }
-    };
-    rec.onresult = e => {
-      const r = e.results[e.results.length - 1], text = r[0].transcript.trim();
-      const busy = S.speaking || performance.now() < muteUntil;
-      if (busy) { if (/callate|silencio|para ya/.test(plain(text))) { hush(); caption('En silencio.'); } return; }
-      if (!r.isFinal) { if (!S.thinking) caption('', text); return; }
-      command(text, false);
-    };
-    try { rec.start(); } catch { done(false); }
+let rec, wantMic = false, micWhy = '', wired = false, phrase = '', phraseT = 0;
+const ANDROID = /Android/i.test(navigator.userAgent);
+function micUI(on = S.voice) { S.voice = on; $('#mic').setAttribute('aria-pressed', on); $('#mic').textContent = on ? 'Te escucho' : 'Micrófono'; }
+const MIC = {
+  blocked: 'El micrófono está bloqueado. Toca el icono junto a la dirección, entra a Permisos, permite Micrófono y recarga. Si no aparece: Ajustes de Android, Aplicaciones, Chrome, Permisos, Micrófono.',
+  missing: 'No encuentro un micrófono.', inuse: 'Otra app está usando el micrófono. Ciérrala e intenta otra vez.',
+  gesture: 'Toca el botón Micrófono con el dedo o el ratón para encenderlo.', closed: 'Cerraste el aviso. Toca Micrófono y elige permitir.',
+  busy: 'El servicio de voz está ocupado. Espera un momento y toca Micrófono.', none: 'Este navegador no ofrece reconocimiento de voz. Puedes escribirme.'
+};
+function heardText(text, final) { // comun a los dos motores
+  text = text.trim(); if (!text) return;
+  if (S.speaking || performance.now() < muteUntil) { phrase = ''; if (/callate|silencio|para ya/.test(plain(text))) { hush(); caption('En silencio.'); } return; }
+  if (!final) { if (!S.thinking) caption('', text); return; }
+  command(text, false);
+}
+function flush() { const t = phrase; phrase = ''; heardText(t, true); }
+function wireDictation(d) {
+  if (wired) return; wired = true;
+  // Una orden puede llegar en varios trozos: se junta hasta que hay silencio.
+  d.onPartial(({ text }) => { if (!text) return; clearTimeout(phraseT); heardText(phrase + ' ' + text, false); phraseT = setTimeout(flush, 2500); });
+  d.onFinal(({ text }) => { clearTimeout(phraseT); if (S.speaking || performance.now() < muteUntil) return heardText(text, true); phrase += text; phraseT = setTimeout(flush, 700); });
+  d.onState(({ state, reason }) => {
+    micUI(state === 'listening');
+    if (state === 'idle' && S.awake && ['hidden', 'time_limit', 'upstream_error'].includes(reason)) caption('Dejé de escuchar. Toca Micrófono para seguir.');
   });
 }
+function listen() { // llamar directo desde un toque, sin await antes
+  const d = cap.dictation;
+  if (S.voice) return Promise.resolve(true);
+  if (!d) return listenBrowser();
+  wireDictation(d);
+  return d.start({ language: 'es' }).then(() => { micUI(true); return true; }, e => {
+    console.warn('dictado', e?.code, e?.message);
+    if (e?.code === 'unavailable') { cap.dictation = null; return listenBrowser(); }
+    if (e?.code === 'upstream_error' && SR) return listenBrowser();
+    micWhy = { not_granted: MIC.blocked, no_gesture: MIC.gesture, dismissed: MIC.closed, stopped: MIC.closed }[e?.code] || MIC.busy;
+    return false;
+  });
+}
+async function listenBrowser() {
+  if (!SR) { micWhy = MIC.none; return false; }
+  await request(['speech', 'microphone']);
+  try { // abre el aviso de Chrome y da un motivo claro si falla
+    const st = await navigator.mediaDevices.getUserMedia({ audio: true }); st.getTracks().forEach(t => t.stop());
+  } catch (e) { micWhy = e.name === 'NotFoundError' ? MIC.missing : e.name === 'NotReadableError' ? MIC.inuse : MIC.blocked; return false; }
+  return new Promise(done => {
+    let fails = 0, last = '', lastT = 0; wantMic = true; micWhy = MIC.busy;
+    const fail = why => { wantMic = false; micWhy = why; micUI(false); done(false); };
+    rec = new SR(); rec.lang = 'es-MX'; rec.continuous = !ANDROID; rec.interimResults = true;
+    const timer = setTimeout(() => { if (!S.voice) { fail(MIC.busy); rec.abort(); } }, 7000);
+    rec.onstart = () => { clearTimeout(timer); micUI(true); done(true); };
+    rec.onerror = e => {
+      if (e.error === 'not-allowed') fail(MIC.blocked); else if (e.error === 'audio-capture') fail(MIC.missing);
+      else if (e.error !== 'no-speech' && e.error !== 'aborted' && ++fails > 3) fail('El reconocimiento de voz falló (' + e.error + '). Puedes escribirme.');
+    };
+    rec.onend = () => { if (wantMic) setTimeout(() => { try { if (wantMic) rec.start(); } catch { /* ya activo */ } }, 250); else { clearTimeout(timer); micUI(false); done(false); } };
+    rec.onresult = e => {
+      const q = e.results[e.results.length - 1], text = q[0].transcript.trim(); fails = 0;
+      if (q.isFinal) { if (text === last && performance.now() - lastT < 1500) return; last = text; lastT = performance.now(); } // Android repite resultados
+      heardText(text, q.isFinal);
+    };
+    try { rec.start(); } catch { fail(MIC.busy); }
+  });
+}
+function deaf() { wantMic = false; cap.dictation?.stop().catch(() => {}); rec?.abort(); micUI(false); }
 
 /* ---------- acciones (las usan voz, menu y el cerebro) ---------- */
 const NUM = { un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, quince: 15, veinte: 20, treinta: 30, media: 30 };
@@ -192,7 +235,7 @@ const act = {
   imprimir() { openPanel('forma').api.print(); return 'Simulación de impresión en marcha'; },
   timer(sec) { openPanel('tiempo').api.go(Math.max(1, Math.min(86400, Math.round(+sec) || 60))); return 'Timer en marcha'; },
   nota(t) { openPanel('notas').api.add(t); return 'Anotado'; },
-  dormir() { S.awake = false; act.limpiar(); act.modo(false); $('#intro').hidden = false; $('#intro').style.display = 'grid'; $('#checks').hidden = true; $('#boot').classList.remove('gone'); return 'Dormido'; }
+  dormir() { S.awake = false; deaf(); act.limpiar(); act.modo(false); $('#intro').hidden = false; $('#intro').style.display = 'grid'; $('#checks').hidden = true; $('#boot').classList.remove('gone'); return 'Dormido'; }
 };
 const PANEL_WORDS = [['accesos', /accesos?\b|permisos?\b/], ['forma', /figura|forma|3d|holograma|modelo/], ['reloj', /reloj/], ['tiempo', /timer|temporizador|cronometro/], ['notas', /notas?\b|bloc/], ['foto', /foto|selfie/], ['sistema', /sistema|diagnostico/], ['dibujar', /dibuj|pizarra/]];
 
@@ -437,7 +480,7 @@ const BUILD = {
     return api;
   },
   accesos(b) {
-    const a = accessList(); b.append(a.node, row(btn('Permitir todo', async () => { await request(['camera', 'speech', 'sample']); for (const n of ['camera', 'speech']) if (await access(n) !== 'ok' || (n === 'camera' ? !S.camera : !S.voice)) await allow(n); a.draw(); }, 'go')));
+    const a = accessList(); b.append(a.node, row(btn('Permitir todo', async () => { const bad = await listen() ? '' : micWhy; await request(wanted()); const c = S.camera ? '' : await allow('camera'); await a.draw(); if (bad || c) say(bad || c); }, 'go')));
     const iv = setInterval(a.draw, 3000); return { end() { clearInterval(iv); } };
   },
   sistema(b) {
@@ -619,18 +662,20 @@ async function wake() {
   ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); beep(80, 640, 1.2, .08, 'triangle');
   store.set('who', $('#who').value.trim() || 'señor');
   $('#intro').hidden = true; $('#intro').style.display = 'none'; $('#checks').replaceChildren(); $('#checks').hidden = false;
-  await request(['camera', 'speech', 'sample']);
+  const ear = S.voice || cap.dictation ? listen() : null; // antes de cualquier await: exige el toque
+  if (ear) await ear;
+  await request(wanted());
   const [k1, k2, k3, k4] = ['Cámara', 'Motor de visión', 'Modelo de manos', 'Voz'].map(check); let why = '';
   try { await openCamera(); k1.end(true, 'en línea'); }
   catch (e) { why = cameraWhy(e); k1.end(false, 'sin acceso'); }
   if (S.camera) await loadHands(k2, k3).catch(e => { console.error(e); k2.end(false, 'falló'); k3.end(false, 'falló'); why = 'No pude cargar el seguimiento de manos. Usa el ratón o el dedo.'; });
   else { k2.end(false, 'sin uso'); k3.end(false, 'sin uso'); }
-  const heard = S.voice || await Promise.race([listen(), new Promise(r => setTimeout(r, 6000, false))]);
+  const heard = S.voice || (ear ? await ear : await listen());
   k4.end(heard, heard ? 'en línea' : 'sin acceso');
   await new Promise(r => setTimeout(r, 900));
   S.awake = true; booting = false; $('#boot').classList.add('gone'); stats();
   say(why || `Bienvenido a casa, ${who()}. Todos los sistemas en línea.`);
-  if (!why && !heard) caption('Sistemas en línea. Sin micrófono: usa las manos o escribe.');
+  if (!why && !heard) caption(micWhy);
 }
 
 /* ---------- inicio ---------- */
@@ -643,6 +688,6 @@ try { if (sessionStorage.getItem('jarvis.back')) { sessionStorage.removeItem('ja
 $('#perm').onclick = () => openPanel('accesos');
 $('#start').onclick = wake; $('#who').onkeydown = e => { if (e.key === 'Enter') wake(); };
 $('#mode').onclick = () => act.modo(!S.holo);
-$('#mic').onclick = async () => { if (S.voice || wantMic) { wantMic = false; rec?.stop(); S.voice = false; micUI(); } else if (!await listen()) say('No tengo acceso al micrófono aquí. Puedes escribirme.'); };
+$('#mic').onclick = async () => { if (S.voice || wantMic) return deaf(); if (await listen()) caption('Te escucho.'); else say(micWhy); };
 $('#ask').onsubmit = e => { e.preventDefault(); const v = $('#q').value.trim(); $('#q').value = ''; if (v) command(v, true); };
 size(); requestAnimationFrame(loop);
