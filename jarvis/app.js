@@ -9,7 +9,7 @@ const store = {
   set(k, v) { try { localStorage.setItem('jarvis.' + k, v); } catch { /* sin almacenamiento */ } }
 };
 const S = { awake: false, holo: false, draw: false, camera: false, voice: false, speaking: false, thinking: false, fps: 0, t0: Date.now() };
-let W = 0, H = 0;
+let W = 0, H = 0, lite = false, slow = 0;
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const plain = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[¿?¡!.,]/g, ' ').replace(/\s+/g, ' ').trim();
 const who = () => store.get('who', 'señor');
@@ -155,7 +155,9 @@ let rec, wantMic = false, micWhy = '', wired = false, phrase = '', phraseT = 0;
 const ANDROID = /Android/i.test(navigator.userAgent);
 function micUI(on = S.voice) { S.voice = on; $('#mic').setAttribute('aria-pressed', on); $('#mic').textContent = on ? 'Te escucho' : 'Micrófono'; }
 const MIC = {
-  blocked: 'El micrófono está bloqueado. Toca el icono junto a la dirección, entra a Permisos, permite Micrófono y recarga. Si no aparece: Ajustes de Android, Aplicaciones, Chrome, Permisos, Micrófono.',
+  site: 'Chrome tiene bloqueado el micrófono para claude.ai. Toca el icono a la izquierda de la dirección, Permisos, Micrófono, Permitir. Luego recarga.',
+  system: 'Android no le da el micrófono a Chrome. Ve a Ajustes, Aplicaciones, Chrome, Permisos, Micrófono, Permitir. Luego recarga.',
+  page: 'Esta página tiene el micrófono apagado en claude.ai. Toca los tres puntos junto a "Jarvis holo mesa", busca los permisos y actívalo. Luego recarga.',
   missing: 'No encuentro un micrófono.', inuse: 'Otra app está usando el micrófono. Ciérrala e intenta otra vez.',
   gesture: 'Toca el botón Micrófono con el dedo o el ratón para encenderlo.', closed: 'Cerraste el aviso. Toca Micrófono y elige permitir.',
   busy: 'El servicio de voz está ocupado. Espera un momento y toca Micrófono.', none: 'Este navegador no ofrece reconocimiento de voz. Puedes escribirme.'
@@ -177,6 +179,12 @@ function wireDictation(d) {
     if (state === 'idle' && S.awake && ['hidden', 'time_limit', 'upstream_error'].includes(reason)) caption('Dejé de escuchar. Toca Micrófono para seguir.');
   });
 }
+function micCause(e) { // Chrome dice en el mensaje quien lo nego
+  if (e.name === 'NotFoundError') return MIC.missing; if (e.name === 'NotReadableError') return MIC.inuse;
+  if (/system/i.test(e.message)) return MIC.system; if (/dismiss/i.test(e.message)) return MIC.closed;
+  const fp = document.featurePolicy || document.permissionsPolicy;
+  return fp?.allowsFeature && !fp.allowsFeature('microphone') ? MIC.page : MIC.site;
+}
 function listen() { // llamar directo desde un toque, sin await antes
   const d = cap.dictation;
   if (S.voice) return Promise.resolve(true);
@@ -185,17 +193,17 @@ function listen() { // llamar directo desde un toque, sin await antes
   return d.start({ language: 'es' }).then(() => { micUI(true); return true; }, e => {
     console.warn('dictado', e?.code, e?.message);
     if (e?.code === 'unavailable') { cap.dictation = null; return listenBrowser(); }
-    if (e?.code === 'upstream_error' && SR) return listenBrowser();
-    micWhy = { not_granted: MIC.blocked, no_gesture: MIC.gesture, dismissed: MIC.closed, stopped: MIC.closed }[e?.code] || MIC.busy;
+    if (['upstream_error', 'not_granted'].includes(e?.code)) return listenBrowser(); // segundo camino, y de paso el motivo exacto
+    micWhy = { no_gesture: MIC.gesture, dismissed: MIC.closed, stopped: MIC.closed }[e?.code] || MIC.busy;
     return false;
   });
 }
 async function listenBrowser() {
-  if (!SR) { micWhy = MIC.none; return false; }
   await request(['speech', 'microphone']);
   try { // abre el aviso de Chrome y da un motivo claro si falla
     const st = await navigator.mediaDevices.getUserMedia({ audio: true }); st.getTracks().forEach(t => t.stop());
-  } catch (e) { micWhy = e.name === 'NotFoundError' ? MIC.missing : e.name === 'NotReadableError' ? MIC.inuse : MIC.blocked; return false; }
+  } catch (e) { console.warn('microfono', e.name, e.message); micWhy = micCause(e); return false; }
+  if (!SR) { micWhy = MIC.none; return false; }
   return new Promise(done => {
     let fails = 0, last = '', lastT = 0; wantMic = true; micWhy = MIC.busy;
     const fail = why => { wantMic = false; micWhy = why; micUI(false); done(false); };
@@ -203,7 +211,7 @@ async function listenBrowser() {
     const timer = setTimeout(() => { if (!S.voice) { fail(MIC.busy); rec.abort(); } }, 7000);
     rec.onstart = () => { clearTimeout(timer); micUI(true); done(true); };
     rec.onerror = e => {
-      if (e.error === 'not-allowed') fail(MIC.blocked); else if (e.error === 'audio-capture') fail(MIC.missing);
+      if (e.error === 'not-allowed') fail(MIC.site); else if (e.error === 'audio-capture') fail(MIC.missing);
       else if (e.error !== 'no-speech' && e.error !== 'aborted' && ++fails > 3) fail('El reconocimiento de voz falló (' + e.error + '). Puedes escribirme.');
     };
     rec.onend = () => { if (wantMic) setTimeout(() => { try { if (wantMic) rec.start(); } catch { /* ya activo */ } }, 250); else { clearTimeout(timer); micUI(false); done(false); } };
@@ -614,13 +622,16 @@ function loop(t) {
   if (!S.awake) return bootDraw(t);
   if (lm && S.camera && cam.readyState > 1 && cam.currentTime !== lastTime) {
     lastTime = cam.currentTime; try { track(lm.detectForVideo(cam, t), t); } catch (e) { console.error(e); lm = null; say('Perdí el seguimiento de manos. Recarga la página.'); }
-    fpsN++; if (t - fpsT > 1000) { S.fps = Math.round(fpsN * 1000 / (t - fpsT)); fpsN = 0; fpsT = t; }
+    fpsN++; if (t - fpsT > 1000) { S.fps = Math.round(fpsN * 1000 / (t - fpsT)); fpsN = 0; fpsT = t; if (!lite && (slow = S.fps < 9 ? slow + 1 : 0) > 4) goLite(); }
   }
   for (const p of panels.values()) p.api.tick?.(dt);
   drawBack(t); drawHands(t); if (t - statT > 500) { statT = t; stats(); }
 }
+function goLite() { // equipo lento: menos pixeles para camara y dibujo
+  lite = true; size(); cam.srcObject?.getVideoTracks()[0]?.applyConstraints({ width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } }).catch(() => {});
+}
 function size() {
-  W = stage.clientWidth; H = stage.clientHeight; const r = Math.min(2, devicePixelRatio || 1);
+  W = stage.clientWidth; H = stage.clientHeight; const r = lite ? .75 : Math.min(1.5, devicePixelRatio || 1);
   for (const x of [back, front, ink]) { x.canvas.width = W * r; x.canvas.height = H * r; x.setTransform(r, 0, 0, r, 0, 0); }
   for (const p of panels.values()) { p.x = Math.min(W - 40, p.x); p.y = Math.min(H - 60, p.y); place(p); }
 }
