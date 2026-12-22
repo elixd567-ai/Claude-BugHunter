@@ -12,3 +12,7 @@ Abre `http://localhost:8000` en Chrome. Las preguntas libres y "¿Qué ves?" sol
 
 - Panel **Colombia**: hora, festivos, sol y Carnaval se calculan en `colombia.js`. Clima, TRM, pico y placa y noticias se buscan en internet con Claude al tocar Actualizar.
 - Las frases fijas de `voz/` se generaron con ElevenLabs (elevenlabs.io), plan gratuito: uso no comercial y con atribución. No imitan a ningún actor.
+
+## Traje
+
+"Ponme el traje" (o la frase que elijas: "mi frase es …") arma la **Centella**, una armadura de diseño original. "Open the mask" / "close the mask", "dispara", "rayo del pecho" y "quita el traje". Cerrar el puño y abrir la mano dispara. `lib/pose_landmarker_lite.task` es de MediaPipe (Apache 2.0).

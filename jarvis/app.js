@@ -1,5 +1,6 @@
 // Jarvis holo mesa: camara + manos (MediaPipe) + voz + paneles.
 import * as CO from './colombia.js';
+import { Armor } from './armor.js';
 const $ = s => document.querySelector(s);
 const stage = $('#stage'), cam = $('#cam'), ink = $('#ink').getContext('2d');
 const back = $('#back').getContext('2d'), front = $('#front').getContext('2d');
@@ -27,6 +28,7 @@ const ICON = {
   dibujar: 'M4 20l1-5L16 4l4 4L9 19zM13 7l4 4',
   ver: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12M12 9a3 3 0 100 6 3 3 0 000-6',
   colombia: 'M12 22s7-7 7-12a7 7 0 10-14 0c0 5 7 12 7 12M12 7a3 3 0 100 6 3 3 0 000-6',
+  traje: 'M12 2l7 4v7c0 4-3 7-7 9-4-2-7-5-7-9V6zM7 10l5 2 5-2M10 17h4',
   limpiar: 'M5 7h14M9 7V4h6v3M7 7l1 14h8l1-14',
   modo: 'M12 3a9 9 0 100 18 9 9 0 000-18M12 8a4 4 0 100 8 4 4 0 000-8',
   x: 'M6 6l12 12M18 6L6 18'
@@ -35,8 +37,8 @@ const icon = n => {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ic'); p.setAttribute('d', ICON[n]); s.append(p); return s;
 };
-const TOOLS = [['forma', 'Figura'], ['reloj', 'Reloj'], ['tiempo', 'Timer'], ['notas', 'Notas'], ['foto', 'Foto'], ['sistema', 'Sistema'], ['dibujar', 'Dibujar'], ['ver', '¿Qué ves?'], ['colombia', 'Colombia'], ['limpiar', 'Limpiar'], ['modo', 'Núcleo']];
-const RADIAL = TOOLS.filter(([id]) => !['sistema', 'limpiar', 'modo'].includes(id));
+const TOOLS = [['forma', 'Figura'], ['reloj', 'Reloj'], ['tiempo', 'Timer'], ['notas', 'Notas'], ['foto', 'Foto'], ['sistema', 'Sistema'], ['dibujar', 'Dibujar'], ['ver', '¿Qué ves?'], ['colombia', 'Colombia'], ['traje', 'Traje'], ['limpiar', 'Limpiar'], ['modo', 'Núcleo']];
+const RADIAL = TOOLS.filter(([id]) => !['sistema', 'traje', 'limpiar', 'modo'].includes(id));
 
 /* ---------- sonido ---------- */
 let ac;
@@ -165,7 +167,8 @@ const CLIPS = { 'bienvenido a casa senor todos los sistemas en linea': 'v01',
   'se apago la camara la vuelvo a encender': 'v21',
   'camara en linea': 'v22',
   'archivo listo': 'v23',
-  'bienvenido a casa senor': 'v24' };
+  'bienvenido a casa senor': 'v24',
+  'armando el traje senor': 'v25', 'mascara abierta': 'v26', 'mascara cerrada': 'v27', 'traje guardado': 'v28', 'propulsores listos': 'v29', 'rayo del pecho a toda potencia': 'v30' };
 const clips = new Map(); let clipNow;
 function loadClips() { for (const f of Object.values(CLIPS)) if (!clips.has(f)) { clips.set(f, null); fetch(new URL('voz/' + f + '.mp3', import.meta.url)).then(r => r.ok ? r.arrayBuffer() : Promise.reject(r.status)).then(b => ac.decodeAudioData(b)).then(a => clips.set(f, a)).catch(e => console.warn('voz', f, e)); } }
 function playClip(text) {
@@ -299,7 +302,9 @@ const act = {
   imprimir() { openPanel('forma').api.print(); return 'Simulación de impresión en marcha'; },
   timer(sec) { openPanel('tiempo').api.go(Math.max(1, Math.min(86400, Math.round(+sec) || 60))); return 'Timer en marcha'; },
   nota(t) { openPanel('notas').api.add(t); return 'Anotado'; },
-  dormir() { S.awake = false; deaf(); act.limpiar(); act.modo(false); $('#intro').hidden = false; $('#intro').style.display = 'grid'; $('#checks').hidden = true; $('#boot').classList.remove('gone'); return 'Dormido'; }
+  traje(v) { suitUp(!/^(no|quitar|off|guardar)/.test(plain(String(v ?? '')))); return 'Listo'; },
+  mascara(v) { suit.closeAt = 0; suit.maskTo = v ? 1 : 0; servo(v); return 'Listo'; },
+  dormir() { suitUp(false); S.awake = false; deaf(); act.limpiar(); act.modo(false); $('#intro').hidden = false; $('#intro').style.display = 'grid'; $('#checks').hidden = true; $('#boot').classList.remove('gone'); return 'Dormido'; }
 };
 const longDay = d => new Date(d + 'T12:00Z').toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
 const PANEL_WORDS = [['accesos', /accesos?\b|permisos?\b/], ['forma', /figura|forma|3d|holograma|modelo/], ['colombia', /colombia|barranquilla/], ['reloj', /reloj/], ['tiempo', /timer|temporizador|cronometro/], ['notas', /notas?\b|bloc/], ['foto', /foto|selfie/], ['sistema', /sistema|diagnostico/], ['dibujar', /dibuj|pizarra/]];
@@ -317,6 +322,19 @@ function command(raw, typed) {
   const words = c.split(' ').length;
   // Las ordenes locales son frases cortas; lo largo va al cerebro.
   if (words <= 9) {
+    const mine = store.get('frase', '');
+    if ((m = c.match(/^(?:cambia )?(?:mi|la) frase(?: del traje)? (?:es|sera|a|por) (.{4,60})$/))) { store.set('frase', m[1]); return ok(() => {}, 'Listo. Di "' + m[1] + '" y te pongo el traje.'); }
+    if (/\b(quita|quitame|quitar|guarda|guardar|apaga|desactiva|saca|sacame)\b.*\b(traje|armadura)\b|\bsuit off\b/.test(c)) return ok(() => suitUp(false), 'Traje guardado.');
+    if (mine && c.includes(mine) || /\b(ponme|poner|pon|activa|arma|armame|quiero|dame|trae)\b.*\b(traje|armadura)\b|^(el |mi )?(traje|armadura)$|\bsuit up\b/.test(c)) { if (!S.camera) return say('Para ponerte el traje necesito la cámara.', { heard: raw }); return ok(() => suitUp(true), 'Armando el traje, ' + who() + '.'); }
+    // el dictado en espanol escucha "open the mask" de varias formas
+    const opens = /\b(open|oppen|opened|oupen|hopen)\b.*\bma\w*/.test(c) || /\b(abre|abrir|abreme|sube|levanta|quita)\b.*\b(mascara|casco|mask)\b/.test(c), shuts = /\b(close|clos|clous|cloud|clothes|klaus)\b.*\bma\w*/.test(c) || /\b(cierra|cerrar|cierrame|baja|pon|ponme)\b.*\b(mascara|casco|mask)\b/.test(c), pew = /\b(dispara|disparar|fuego|fire|shoot|rayos?|unibeam)\b/.test(c);
+    if (opens || shuts || pew) {
+      if (!suit.on) return say('Primero di: ponme el traje.', { heard: raw });
+      if (!pew) return ok(() => act.mascara(opens), opens ? 'Máscara abierta.' : 'Máscara cerrada.');
+      if (/pecho|chest|unibeam/.test(c)) return ok(() => { suit.chest(performance.now()); zap(true); }, 'Rayo del pecho a toda potencia.');
+      if (!hands.length) return say('Muéstrame una mano para disparar.', { heard: raw });
+      for (const h of hands) suit.fire(h, performance.now()); zap(); return caption('', raw);
+    }
     if (/holo ?(mesa|desk|des)|modo holo/.test(c)) return ok(() => act.modo(true), 'La holo mesa está abierta, ' + who() + '.');
     if (/\bnucleo\b|pantalla principal|modo normal/.test(c)) return ok(() => act.modo(false), 'De vuelta al núcleo.');
     if (/(cierra|quita|borra|limpia)\w* ?(todo|la mesa|los paneles)|^limpia$/.test(c)) return ok(act.limpiar, 'Mesa limpia.');
@@ -356,8 +374,8 @@ const chat = [];
 const persona = () => `Eres Jarvis, un asistente con humor seco y elegante. Hablas español. Llamas a la persona "${who()}". Tu respuesta se lee en voz alta: una o dos frases, sin markdown ni emojis. La persona está en Barranquilla, Colombia: usa hora de Colombia, pesos colombianos y grados Celsius, y si pregunta por clima, noticias, tránsito o deportes sin decir lugar, es de ahí. Hora local: ${new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' })}. Próximo festivo: ${CO.nextHoliday().name}, ${CO.nextHoliday().date}. No controlas aparatos reales ni impresoras: solo esta pantalla. Si no sabes algo, dilo.`;
 const uiTool = {
   name: 'pantalla', description: 'Cambia la holo mesa. Úsala solo si piden algo de la pantalla.',
-  inputSchema: { type: 'object', properties: { accion: { type: 'string', enum: ['abrir', 'cerrar', 'limpiar', 'holo', 'nucleo', 'figura', 'imprimir', 'timer', 'nota'] }, valor: { type: 'string', description: 'abrir/cerrar: forma, reloj, tiempo, notas, foto, sistema, colombia o dibujar. figura: cubo, piramide, esfera, dona, engrane o diamante. timer: segundos. nota: el texto.' } }, required: ['accion'] },
-  execute({ accion, valor }) { if (accion === 'holo' || accion === 'nucleo') return act.modo(accion === 'holo'); return Object.hasOwn(act, accion) ? act[accion](valor) : 'Acción desconocida'; }
+  inputSchema: { type: 'object', properties: { accion: { type: 'string', enum: ['abrir', 'cerrar', 'limpiar', 'holo', 'nucleo', 'figura', 'imprimir', 'timer', 'nota', 'traje', 'mascara'] }, valor: { type: 'string', description: 'abrir/cerrar: forma, reloj, tiempo, notas, foto, sistema, colombia o dibujar. figura: cubo, piramide, esfera, dona, engrane o diamante. timer: segundos. nota: el texto. traje: poner o quitar. mascara: abrir o cerrar.' } }, required: ['accion'] },
+  execute({ accion, valor }) { if (accion === 'holo' || accion === 'nucleo') return act.modo(accion === 'holo'); if (accion === 'mascara') return act.mascara(plain(valor || '') === 'abrir'); if (accion === 'traje' && !S.camera) return 'Falta la cámara'; return Object.hasOwn(act, accion) ? act[accion](valor) : 'Acción desconocida'; }
 };
 function brainError(e, heard) {
   say(e?.code === 'rate_limited' ? 'Voy muy rápido. Dame un minuto.' : e?.code === 'not_granted' ? 'No tengo permiso para pensar. Las órdenes de pantalla siguen funcionando.' : 'No pude responder. Inténtalo otra vez.', { heard });
@@ -552,7 +570,8 @@ const BUILD = {
         if (!src) { x.fillStyle = '#86b4cf'; x.font = '500 30px "Chakra Petch",sans-serif'; x.textAlign = 'center'; x.fillText('Sin cámara', 320, 250); return; }
         const w = shot ? shot.width : cam.videoWidth, h = shot ? shot.height : cam.videoHeight, k = Math.max(640 / w, 480 / h);
         x.save(); if (!shot) { x.translate(640, 0); x.scale(-1, 1); } x.drawImage(src, 320 - w * k / 2, 240 - h * k / 2, w * k, h * k); x.restore();
-        if (at) { const l = at - performance.now(); if (l <= 0) { shot = frame(cam.videoWidth); at = 0; ui(); beep(1500, 1200, .12, .1); } else { x.fillStyle = '#fff'; x.font = '600 160px "Chakra Petch",sans-serif'; x.textAlign = 'center'; x.fillText(Math.ceil(l / 1000), 320, 295); } }
+        if (!shot && suit.active) { const q = k / Math.max(W / w, H / h); x.drawImage(skin.canvas, 320 - W * q / 2, 240 - H * q / 2, W * q, H * q); }
+        if (at) { const l = at - performance.now(); if (l <= 0) { shot = frame(cam.videoWidth); if (suit.active) { const q = 1 / Math.max(W / shot.width, H / shot.height); shot.getContext('2d').setTransform(1, 0, 0, 1, 0, 0); for (const c of [skin.canvas, front.canvas]) shot.getContext('2d').drawImage(c, (shot.width - W * q) / 2, (shot.height - H * q) / 2, W * q, H * q); } at = 0; ui(); beep(1500, 1200, .12, .1); } else { x.fillStyle = '#fff'; x.font = '600 160px "Chakra Petch",sans-serif'; x.textAlign = 'center'; x.fillText(Math.ceil(l / 1000), 320, 295); } }
       }
     };
     return api;
@@ -660,6 +679,7 @@ function aim(a) {
   if (sel !== a.sel) { a.sel = sel; [...a.menu.children].forEach((d, i) => d.classList.toggle('sel', i === sel)); beep(1200, 1200, .03, .03); }
 }
 function run(id, at) {
+  if (id === 'traje') return suit.on ? command('quita el traje', true) : command('ponme el traje', true);
   if (id === 'limpiar') return act.limpiar(); if (id === 'modo') return act.modo(!S.holo); if (id === 'ver') return look();
   if (id === 'dibujar') return caption(act.dibujar() + (S.draw ? '. Pellizca en el aire para pintar.' : '.'));
   const fresh = !panels.has(id), p = openPanel(id);
@@ -697,7 +717,9 @@ function track(res, t) {
     if (!fresh) { h.vx = h.vx * .4 + (nx - h.tx) / gap * .6; h.vy = h.vy * .4 + (ny - h.ty) / gap * .6; }
     h.pts = pts; h.rx = rx; h.ry = ry; h.tx = nx; h.ty = ny; h.gap = gap; h.seen = t;
     h.ratio = d(4, 8) / Math.max(d(0, 9), d(5, 17) * 1.4, 1);
-    if (!h.pinch && h.ratio < .27) { h.pinch = true; down(h); } else if (h.pinch && h.ratio > .4) { h.pinch = false; up(h); }
+    const shoot = suit.on && suit.p > .2 && suit.gesture(h, t); if (shoot && !h.pinch) { suit.fire(h, t); zap(); }
+    if (!h.pinch && h.ratio < .27 && !(suit.on && h.fold)) { // con el traje, el puno carga el rayo y no agarra
+      h.pinch = true; down(h); } else if (h.pinch && h.ratio > .4) { h.pinch = false; up(h); }
   }
   for (const h of free) if (t - h.seen > 300) { if (h.pinch) up(h, true); h.hot?.classList.remove('hot'); hands.splice(hands.indexOf(h), 1); }
   if (t - hotT > 90) hotT = t; else return;
@@ -711,16 +733,46 @@ function glide(dt, t) { // entre detecciones el cursor sigue avanzando, a los fp
 }
 const BONES = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 13, 17, 0], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
 function drawHands(t) {
-  front.clearRect(0, 0, W, H);
+  front.clearRect(0, 0, W, H); suit.beams(front, W, H, t, lite);
   for (const h of hands) {
     const col = h.pinch ? C.green : C.blue; front.strokeStyle = col; front.shadowColor = col; front.shadowBlur = lite ? 0 : 12; const ox = h.x - h.rx, oy = h.y - h.ry; // el esqueleto se mueve con el cursor
-    if (S.holo) { front.globalAlpha = .4; front.lineWidth = 1.5; for (const b of BONES) { front.beginPath(); b.forEach((i, n) => front[n ? 'lineTo' : 'moveTo'](h.pts[i].x + ox, h.pts[i].y + oy)); front.stroke(); } }
+    if (S.holo && !suit.active) { front.globalAlpha = .4; front.lineWidth = 1.5; for (const b of BONES) { front.beginPath(); b.forEach((i, n) => front[n ? 'lineTo' : 'moveTo'](h.pts[i].x + ox, h.pts[i].y + oy)); front.stroke(); } }
     front.globalAlpha = 1; front.lineWidth = 3; const r = h.pinch ? 11 : 13 + Math.min(1, h.ratio) * 12; front.beginPath();
     for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + (calm ? 0 : t / 900); front[i ? 'lineTo' : 'moveTo'](h.x + Math.cos(a) * r, h.y + Math.sin(a) * r); }
     front.closePath(); front.stroke(); front.fillStyle = col; front.beginPath(); front.arc(h.x, h.y, 4, 0, 7); front.fill();
   }
   front.shadowBlur = 0;
 }
+
+/* ---------- traje ---------- */
+const suit = new Armor(), skin = $('#suit').getContext('2d'); let poser, poseBusy = false, poseT = 0, poseLoad;
+suit.onclose = () => { servo(false); if (!S.speaking) say('Propulsores listos.'); beep(200, 900, .35, .07, 'triangle'); };
+const servo = up => { beep(up ? 160 : 420, up ? 420 : 160, .28, .05, 'sawtooth'); setTimeout(() => beep(90, 60, .12, .12, 'square'), 260); };
+function zap(big) { // carga y descarga del rayo
+  if (!ac) return; const d = big ? .6 : .17, T = ac.currentTime + d, L = big ? 1.2 : .55; beep(220, big ? 2400 : 1800, d, .07, 'sawtooth');
+  const n = ac.createBufferSource(), b = ac.createBuffer(1, ac.sampleRate * L, ac.sampleRate), v = b.getChannelData(0); for (let i = 0; i < v.length; i++) v[i] = (Math.random() * 2 - 1) * (1 - i / v.length) ** 2;
+  const f = ac.createBiquadFilter(), g = ac.createGain(), o = ac.createOscillator(), h = ac.createGain(); f.type = 'bandpass'; f.Q.value = .7; f.frequency.setValueAtTime(2600, T); f.frequency.exponentialRampToValueAtTime(240, T + L); g.gain.value = big ? .4 : .28; n.buffer = b; n.connect(f).connect(g).connect(ac.destination); n.start(T);
+  o.type = 'triangle'; o.frequency.setValueAtTime(big ? 200 : 340, T); o.frequency.exponentialRampToValueAtTime(45, T + L); h.gain.setValueAtTime(.22, T); h.gain.exponentialRampToValueAtTime(.0001, T + L); o.connect(h).connect(ac.destination); o.start(T); o.stop(T + L);
+}
+function loadPose() {
+  return poseLoad ??= new Promise((ok, no) => {
+    const w = new Worker(new URL('pose-worker.js', import.meta.url)); let ready = false;
+    const bad = m => { console.warn('cuerpo', m); poseBusy = false; if (!ready) { w.terminate(); poseLoad = null; no(Error(m)); } };
+    w.onerror = e => bad(e.message || 'worker');
+    w.onmessage = ({ data: m }) => { if (m.type === 'ready') { ready = true; poser = w; ok(); } else if (m.type === 'error') bad(m.message); else { poseBusy = false; suit.feed(m.pts && toScreen(m.pts), performance.now()); } };
+    w.postMessage({ type: 'init', base: new URL('lib/', import.meta.url).href });
+  });
+}
+function toScreen(pts) { const vw = cam.videoWidth, vh = cam.videoHeight, k = Math.max(W / vw, H / vh); return pts.map(q => ({ x: W / 2 + (.5 - q.x) * vw * k, y: H / 2 + (q.y - .5) * vh * k, v: q.visibility ?? 1 })); }
+let want = false;
+async function suitUp(on) {
+  want = on; $('#dock [data-id=traje]')?.setAttribute('aria-pressed', on);
+  if (!on) { if (suit.on) { suit.wear(false); beep(900, 120, .7, .06, 'triangle'); } return; }
+  if (suit.on) return; act.modo(true);
+  try { await loadPose(); } catch { caption('No pude cargar el seguimiento del cuerpo. Solo tendrás los guantes.'); }
+  if (!want) return; suit.wear(true); [0, 420, 800, 1250, 1700, 2100].forEach((d, i) => setTimeout(() => { if (suit.on) { beep(130 + i * 35, 70, .1, .12, 'square'); beep(500 + i * 130, 900 + i * 160, .16, .03, 'sawtooth'); } }, d));
+}
+async function sendPose(t) { poseBusy = true; poseT = t; try { const img = await shot(); poser.postMessage({ type: 'frame', img }, [img]); } catch { poseBusy = false; } }
 
 /* ---------- nucleo ---------- */
 function reactor(x, cx, cy, R, t, col, f = 1) {
@@ -754,6 +806,7 @@ function loop(t) {
   }
   if (t - fpsT > 1000) { const d = t - fpsT; S.fps = Math.round(fpsN * 1000 / d); S.cam = Math.round(camN * 1000 / d); fpsN = camN = 0; fpsT = t; if (!lite && S.camera && (slow = S.fps < 12 ? slow + 1 : 0) > 3) goLite(); }
   glide(dt, t);
+  if (suit.active) { if (poser && !poseBusy && S.camera && cam.readyState > 1 && t - poseT > 55) sendPose(t); suit.step(dt, t); suit.draw(skin, W, H, t, hands); }
   for (const p of panels.values()) p.api.tick?.(dt);
   drawBack(t); drawHands(t); if (t - statT > 500) { statT = t; stats(); }
 }
@@ -776,7 +829,7 @@ function goLite() { // equipo lento: menos pixeles para camara y dibujo
 }
 function size() {
   W = stage.clientWidth; H = stage.clientHeight; const r = lite ? 1 : Math.min(1.5, devicePixelRatio || 1);
-  for (const x of [back, front, ink]) { x.canvas.width = W * r; x.canvas.height = H * r; x.setTransform(r, 0, 0, r, 0, 0); }
+  for (const x of [back, front, ink, skin]) { x.canvas.width = W * r; x.canvas.height = H * r; x.setTransform(r, 0, 0, r, 0, 0); }
   for (const p of panels.values()) { p.x = Math.min(W - 40, p.x); p.y = Math.min(H - 60, p.y); place(p); }
 }
 addEventListener('resize', size);
@@ -874,7 +927,7 @@ async function wake() {
 /* ---------- inicio ---------- */
 $('#who').value = who();
 $('#dock').append(...TOOLS.map(([id, n]) => { const b = el('button', { onclick: () => run(id) }, el('i', {}, icon(id)), el('span', { textContent: id === 'modo' ? 'Holo mesa' : n })); b.dataset.id = id; return b; }));
-$('#right').append(...['Holo mesa', 'Hazme un engrane', 'Imprime la figura', 'Pon un timer de 5 minutos', 'Toma una foto', 'Jarvis, ¿qué ves?', 'Jarvis, cuéntame algo del espacio'].map(s => btn(s, () => command(s, true))));
+$('#right').append(...['Holo mesa', 'Ponme el traje', 'Open the mask', 'Rayo del pecho', 'Hazme un engrane', 'Pon un timer de 5 minutos', 'Toma una foto', 'Jarvis, ¿qué ves?'].map(s => btn(s, () => command(s, true))));
 const gate = accessList(); $('#gate').append(gate.node);
 const gateT = setInterval(() => S.awake ? clearInterval(gateT) : booting || gate.draw(), 1500);
 try { if (sessionStorage.getItem('jarvis.back')) { sessionStorage.removeItem('jarvis.back'); $('#hint').textContent = 'Permiso guardado. Toca Despertar para seguir.'; } } catch { /* sin aviso */ }

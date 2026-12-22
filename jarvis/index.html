@@ -16,12 +16,12 @@ button{cursor:pointer}
 :focus-visible{outline:2px solid var(--amber);outline-offset:3px}
 [hidden]{display:none!important}
 #stage{position:fixed;inset:0;touch-action:none;overflow:hidden}
-#cam,#back,#ink,#front{position:absolute;inset:0;width:100%;height:100%}
+#cam,#back,#suit,#ink,#front{position:absolute;inset:0;width:100%;height:100%}
 #cam{object-fit:cover;transform:scaleX(-1);opacity:0;filter:brightness(.72) saturate(.75);transition:opacity .8s}
 .holo #cam{opacity:1}
 /* equipos lentos: sin filtros ni brillos, que cuestan mucho */
 .lite #cam{filter:none}.lite.holo #shade{box-shadow:none;background:rgba(2,8,18,.38)}.lite .panel,.lite .panel.top,.lite .panel.held{box-shadow:none}
-#back,#ink,#front{pointer-events:none}
+#back,#suit,#ink,#front{pointer-events:none}
 #front{z-index:60}
 #shade{position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 180px 30px #020812}
 /* cabecera */
@@ -136,7 +136,7 @@ button.hot:not(#dock button){box-shadow:0 0 0 2px var(--green),0 0 16px var(--gr
 <body>
 <div id="stage">
   <video id="cam" playsinline muted></video>
-  <canvas id="back"></canvas><div id="shade"></div><canvas id="ink"></canvas>
+  <canvas id="back"></canvas><div id="shade"></div><canvas id="suit"></canvas><canvas id="ink"></canvas>
   <div id="top"><b>Jarvis</b><span id="state">En espera</span><span class="sp"></span>
     <button class="pill" id="perm">Accesos</button>
     <button class="pill" id="mic" aria-pressed="false">Micrófono</button>
