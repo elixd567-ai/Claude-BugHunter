@@ -9,7 +9,8 @@ const store = {
   set(k, v) { try { localStorage.setItem('jarvis.' + k, v); } catch { /* sin almacenamiento */ } }
 };
 const S = { awake: false, holo: false, draw: false, camera: false, voice: false, speaking: false, thinking: false, fps: 0, t0: Date.now() };
-let W = 0, H = 0, lite = false, slow = 0;
+const ANDROID = /Android/i.test(navigator.userAgent);
+let W = 0, H = 0, lite = ANDROID, slow = 0;
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const plain = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[¿?¡!.,]/g, ' ').replace(/\s+/g, ' ').trim();
 const who = () => store.get('who', 'señor');
@@ -152,7 +153,6 @@ function hush(end = true) { if (end) { sayId++; S.speaking = false; } try { cap.
 /* ---------- voz de entrada ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec, wantMic = false, micWhy = '', wired = false, phrase = '', phraseT = 0;
-const ANDROID = /Android/i.test(navigator.userAgent);
 function micUI(on = S.voice) { S.voice = on; $('#mic').setAttribute('aria-pressed', on); $('#mic').textContent = on ? 'Te escucho' : 'Micrófono'; }
 const MIC = {
   site: 'Chrome tiene bloqueado el micrófono para claude.ai. Toca el icono a la izquierda de la dirección, Permisos, Micrófono, Permitir. Luego recarga.',
@@ -271,6 +271,8 @@ function command(raw, typed) {
       const sec = m[1] === 'media' ? 1800 : n * { segundo: 1, minuto: 60, hora: 3600 }[m[2]];
       return ok(() => act.timer(sec), 'Timer de ' + m[0] + ' en marcha.');
     }
+    if (/^(usa |con |modo )?(una|1) mano$/.test(c)) return ok(() => setHands(1), 'Una mano, más rápido.');
+    if (/^(usa |con |modo )?(las )?(dos|2) manos$/.test(c)) return ok(() => setHands(2), 'Dos manos.');
     if (/que hora es|dime la hora/.test(c)) return ok(() => {}, 'Son las ' + new Date().toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit' }) + '.');
     if (/toma.*foto|sacame.*foto|^foto$|selfie/.test(c)) return ok(() => openPanel('foto').api.shoot(), 'Sonríe.');
     const close = /^(cierra|quita|deja de)/.test(c), open = /^(abre|abreme|muestra|muestrame|pon|ponme|activa|quiero|saca|vamos a|haz|hazme|crea|dibuja|dibujar)\b/.test(c);
@@ -492,9 +494,11 @@ const BUILD = {
     const iv = setInterval(a.draw, 3000); return { end() { clearInterval(iv); } };
   },
   sistema(b) {
-    const rows = {}; for (const n of ['Batería', 'Cuadros por segundo', 'Manos detectadas']) { const v = el('span'), s = el('span'); rows[n] = [v, s]; b.append(el('div', { className: 'g' }, el('span', { textContent: n }), v), el('div', { className: 'bar' }, s)); }
+    const rows = {}; for (const n of ['Batería', 'Seguimiento por segundo', 'Manos detectadas']) { const v = el('span'), s = el('span'); rows[n] = [v, s]; b.append(el('div', { className: 'g' }, el('span', { textContent: n }), v), el('div', { className: 'bar' }, s)); }
     const set = (n, t, p) => { rows[n][0].textContent = t; rows[n][1].style.width = p + '%'; };
-    return { tick() { set('Batería', batt ? Math.round(batt.level * 100) + ' %' : 'sin dato', batt ? batt.level * 100 : 0); set('Cuadros por segundo', S.camera ? S.fps : '0', S.fps / 30 * 100); set('Manos detectadas', hands.length + ' de 2', hands.length * 50); } };
+    const one = btn('', () => { setHands(maxHands > 1 ? 1 : 2); lbl(); }), lbl = () => { one.textContent = maxHands > 1 ? 'Usar 1 mano (más rápido)' : 'Usar 2 manos'; }; lbl();
+    b.append(row(one, btn('Buscar el motor más rápido', () => { store.set('engine', ''); store.set('hands', 0); location.reload(); })));
+    return { tick() { lbl(); set('Batería', batt ? Math.round(batt.level * 100) + ' %' : 'sin dato', batt ? batt.level * 100 : 0); set('Seguimiento por segundo', S.camera ? S.fps : '0', S.fps / 30 * 100); set('Manos detectadas', hands.length + ' de ' + maxHands, hands.length / maxHands * 100); } };
   }
 };
 let batt; navigator.getBattery?.().then(b => { batt = b; }, () => {});
@@ -526,7 +530,7 @@ function move(p) {
   const a = live.get(p.id); if (!a) return;
   if (a.grab) a.grab.move(p);
   if (a.panel) { a.panel.holds.set(p.id, { x: p.x, y: p.y }); movePanel(a.panel); }
-  if (a.ink) { ink.strokeStyle = C.green; ink.shadowColor = C.green; ink.shadowBlur = 14; ink.lineWidth = 5; ink.lineCap = 'round'; ink.beginPath(); ink.moveTo(a.lx, a.ly); ink.lineTo(p.x, p.y); ink.stroke(); }
+  if (a.ink) { ink.strokeStyle = C.green; ink.shadowColor = C.green; ink.shadowBlur = lite ? 0 : 14; ink.lineWidth = 5; ink.lineCap = 'round'; ink.beginPath(); ink.moveTo(a.lx, a.ly); ink.lineTo(p.x, p.y); ink.stroke(); }
   a.lx = p.x; a.ly = p.y; if (a.menu) aim(a);
 }
 function up(p, cancel) {
@@ -559,7 +563,7 @@ for (const n of ['pointerup', 'pointercancel']) addEventListener(n, e => up({ id
 stage.addEventListener('wheel', e => { const p = e.target.closest('.panel')?._panel; if (p) { p.s = Math.min(2.4, Math.max(.45, p.s * Math.exp(-e.deltaY / 700))); place(p); } }, { passive: true });
 
 /* ---------- manos ---------- */
-let lm, lastTime = -1, hands = [], hid = 0, fpsN = 0, fpsT = 0;
+let lm, lastTime = -1, hands = [], hid = 0, fpsN = 0, fpsT = 0, worker, busy = false, maxHands = 2, hotT = 0, engine = '', camN = 0;
 class Smooth { // filtro One Euro: firme en quieto, rapido en movimiento
   go(v, t) {
     if (this.v === undefined) { this.v = v; this.d = 0; this.t = t; return v; }
@@ -573,21 +577,30 @@ function track(res, t) {
   const free = new Set(hands);
   for (const pts of found) {
     const d = (a, b) => Math.hypot(pts[a].x - pts[b].x, pts[a].y - pts[b].y), rx = (pts[4].x + pts[8].x) / 2, ry = (pts[4].y + pts[8].y) / 2;
-    let h = null, best = Math.max(W, H) * .3; for (const q of free) { const g = Math.hypot(q.x - rx, q.y - ry); if (g < best) { best = g; h = q; } }
-    if (h) free.delete(h); else { h = { id: 'h' + ++hid, hand: true, fx: new Smooth(), fy: new Smooth() }; hands.push(h); }
-    h.pts = pts; h.seen = t; h.x = h.fx.go(rx, t); h.y = h.fy.go(ry, t);
+    let h = null, fresh = false, best = Math.max(W, H) * .3; for (const q of free) { const g = Math.hypot(q.tx - rx, q.ty - ry); if (g < best) { best = g; h = q; } }
+    if (h) free.delete(h); else { h = { id: 'h' + ++hid, hand: true, fx: new Smooth(), fy: new Smooth(), x: rx, y: ry, tx: rx, ty: ry, vx: 0, vy: 0, seen: t }; fresh = true; hands.push(h); }
+    const gap = Math.max(16, t - h.seen), nx = h.fx.go(rx, t), ny = h.fy.go(ry, t);
+    if (!fresh) { h.vx = h.vx * .4 + (nx - h.tx) / gap * .6; h.vy = h.vy * .4 + (ny - h.ty) / gap * .6; }
+    h.pts = pts; h.rx = rx; h.ry = ry; h.tx = nx; h.ty = ny; h.gap = gap; h.seen = t;
     h.ratio = d(4, 8) / Math.max(d(0, 9), d(5, 17) * 1.4, 1);
-    if (!h.pinch && h.ratio < .27) { h.pinch = true; down(h); } else if (h.pinch && h.ratio > .4) { h.pinch = false; up(h); } else move(h);
+    if (!h.pinch && h.ratio < .27) { h.pinch = true; down(h); } else if (h.pinch && h.ratio > .4) { h.pinch = false; up(h); }
   }
   for (const h of free) if (t - h.seen > 300) { if (h.pinch) up(h, true); h.hot?.classList.remove('hot'); hands.splice(hands.indexOf(h), 1); }
+  if (t - hotT > 90) hotT = t; else return;
   for (const h of hands) { const b = hit(h)?.closest?.('button') || null; if (b !== h.hot) { h.hot?.classList.remove('hot'); b?.classList.add('hot'); h.hot = b; } }
+}
+function glide(dt, t) { // entre detecciones el cursor sigue avanzando, a los fps de la pantalla
+  for (const h of hands) {
+    const age = Math.min(t - h.seen, h.gap || 33, 90), px = h.tx + h.vx * age * .7, py = h.ty + h.vy * age * .7, k = 1 - Math.exp(-dt / 28);
+    h.x += (px - h.x) * k; h.y += (py - h.y) * k; if (h.pinch) move(h);
+  }
 }
 const BONES = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 13, 17, 0], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
 function drawHands(t) {
   front.clearRect(0, 0, W, H);
   for (const h of hands) {
-    const col = h.pinch ? C.green : C.blue; front.strokeStyle = col; front.shadowColor = col; front.shadowBlur = 12;
-    if (S.holo) { front.globalAlpha = .4; front.lineWidth = 1.5; for (const b of BONES) { front.beginPath(); b.forEach((i, n) => front[n ? 'lineTo' : 'moveTo'](h.pts[i].x, h.pts[i].y)); front.stroke(); } }
+    const col = h.pinch ? C.green : C.blue; front.strokeStyle = col; front.shadowColor = col; front.shadowBlur = lite ? 0 : 12; const ox = h.x - h.rx, oy = h.y - h.ry; // el esqueleto se mueve con el cursor
+    if (S.holo) { front.globalAlpha = .4; front.lineWidth = 1.5; for (const b of BONES) { front.beginPath(); b.forEach((i, n) => front[n ? 'lineTo' : 'moveTo'](h.pts[i].x + ox, h.pts[i].y + oy)); front.stroke(); } }
     front.globalAlpha = 1; front.lineWidth = 3; const r = h.pinch ? 11 : 13 + Math.min(1, h.ratio) * 12; front.beginPath();
     for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + (calm ? 0 : t / 900); front[i ? 'lineTo' : 'moveTo'](h.x + Math.cos(a) * r, h.y + Math.sin(a) * r); }
     front.closePath(); front.stroke(); front.fillStyle = col; front.beginPath(); front.arc(h.x, h.y, 4, 0, 7); front.fill();
@@ -613,25 +626,36 @@ function drawBack(t) {
 /* ---------- bucle ---------- */
 let prev = 0, statT = 0;
 function stats() {
-  const up = Math.floor((Date.now() - S.t0) / 1000), v = { Hora: new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', hour12: false }), Batería: batt ? Math.round(batt.level * 100) + ' %' : 'sin dato', Red: navigator.onLine ? 'conectada' : 'sin red', Procesador: (navigator.hardwareConcurrency || '?') + ' núcleos', Cámara: S.camera ? S.fps + ' fps' : 'apagada', Manos: hands.length + ' de 2', Voz: S.voice ? 'escuchando' : 'apagada', Sesión: Math.floor(up / 60) + ':' + String(up % 60).padStart(2, '0') };
+  const up = Math.floor((Date.now() - S.t0) / 1000), v = { Hora: new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', hour12: false }), Batería: batt ? Math.round(batt.level * 100) + ' %' : 'sin dato', Red: navigator.onLine ? 'conectada' : 'sin red', Procesador: (navigator.hardwareConcurrency || '?') + ' núcleos', Cámara: S.camera ? (S.cam || 0) + ' fps' : 'apagada', 'Seguir manos': S.camera ? S.fps + ' por s' : 'apagado', Manos: hands.length + ' de ' + maxHands, Voz: S.voice ? 'escuchando' : 'apagada', Sesión: Math.floor(up / 60) + ':' + String(up % 60).padStart(2, '0') };
   $('#stats').replaceChildren(...Object.entries(v).flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
   const s = $('#state'); s.textContent = !S.camera ? 'Ratón o dedo' : hands.length ? hands.length === 1 ? '1 mano' : '2 manos' : 'Muéstrame las manos'; s.classList.toggle('on', hands.length > 0);
 }
 function loop(t) {
   requestAnimationFrame(loop); const dt = Math.min(100, t - prev); prev = t;
   if (!S.awake) return bootDraw(t);
-  if (lm && S.camera && cam.readyState > 1 && cam.currentTime !== lastTime) {
-    lastTime = cam.currentTime; try { track(lm.detectForVideo(cam, t), t); } catch (e) { console.error(e); lm = null; say('Perdí el seguimiento de manos. Recarga la página.'); }
-    fpsN++; if (t - fpsT > 1000) { S.fps = Math.round(fpsN * 1000 / (t - fpsT)); fpsN = 0; fpsT = t; if (!lite && (slow = S.fps < 9 ? slow + 1 : 0) > 4) goLite(); }
+  if (S.camera && cam.readyState > 1 && cam.currentTime !== lastTime) {
+    if (worker && !busy) { lastTime = cam.currentTime; send(); }
+    else if (lm) { lastTime = cam.currentTime; try { track(lm.detectForVideo(cam, t), t); fpsN++; } catch (e) { console.error(e); lm = null; say('Perdí el seguimiento de manos. Recarga la página.'); } }
   }
+  if (t - fpsT > 1000) { const d = t - fpsT; S.fps = Math.round(fpsN * 1000 / d); S.cam = Math.round(camN * 1000 / d); fpsN = camN = 0; fpsT = t; if (!lite && S.camera && (slow = S.fps < 12 ? slow + 1 : 0) > 3) goLite(); }
+  glide(dt, t);
   for (const p of panels.values()) p.api.tick?.(dt);
   drawBack(t); drawHands(t); if (t - statT > 500) { statT = t; stats(); }
 }
+async function shot() { // imagen chica: el modelo solo usa 192 a 224 px
+  const w = 384, h = Math.round(w * cam.videoHeight / cam.videoWidth);
+  return createImageBitmap(cam, { resizeWidth: w, resizeHeight: h, resizeQuality: 'low' });
+}
+async function send() {
+  busy = true;
+  try { const img = await shot(); worker.postMessage({ type: 'frame', img }, [img]); } catch { busy = false; }
+}
+function setHands(n) { maxHands = n; store.set('hands', n); if (worker) worker.postMessage({ type: 'hands', n }); else lm?.setOptions({ numHands: n }); return n > 1 ? 'Dos manos' : 'Una mano, más rápido'; }
 function goLite() { // equipo lento: menos pixeles para camara y dibujo
-  lite = true; size(); cam.srcObject?.getVideoTracks()[0]?.applyConstraints({ width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } }).catch(() => {});
+  lite = true; stage.classList.add('lite'); size(); cam.srcObject?.getVideoTracks()[0]?.applyConstraints({ width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } }).catch(() => {});
 }
 function size() {
-  W = stage.clientWidth; H = stage.clientHeight; const r = lite ? .75 : Math.min(1.5, devicePixelRatio || 1);
+  W = stage.clientWidth; H = stage.clientHeight; const r = lite ? 1 : Math.min(1.5, devicePixelRatio || 1);
   for (const x of [back, front, ink]) { x.canvas.width = W * r; x.canvas.height = H * r; x.setTransform(r, 0, 0, r, 0, 0); }
   for (const p of panels.values()) { p.x = Math.min(W - 40, p.x); p.y = Math.min(H - 60, p.y); place(p); }
 }
@@ -653,19 +677,42 @@ async function grab(url, size, tick) { // descarga con avance real
 async function openCamera() {
   if (S.camera) return;
   if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(Error('sin API'), { name: 'NotAllowedError' });
-  const st = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } });
+  const st = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: lite ? 640 : 1280 }, height: { ideal: lite ? 360 : 720 }, frameRate: { ideal: 30 }, facingMode: 'user' } });
   cam.srcObject = st; await cam.play(); S.camera = true;
+  if (cam.requestVideoFrameCallback) { const c = () => { camN++; if (S.camera) cam.requestVideoFrameCallback(c); }; cam.requestVideoFrameCallback(c); }
   st.getVideoTracks()[0].onended = () => { S.camera = false; hands = []; say('Se apagó la cámara.'); };
 }
 const quiet = { p() {}, end() {} };
+function startWorker(base, buf, use) {
+  return new Promise(async (ok, no) => {
+    let tm, trying = false, ready = false;
+    const again = () => { worker.terminate(); startWorker(base, buf, 'CPU').then(ok, no); }; // el motor grafico se colgo
+    const arm = ms => { clearTimeout(tm); tm = setTimeout(() => trying ? again() : no(Error('tarda demasiado')), ms); };
+    worker = new Worker(new URL('hands-worker.js', import.meta.url)); arm(40000);
+    worker.onerror = e => { clearTimeout(tm); no(Error(e.message || 'worker')); };
+    let errs = 0;
+    worker.onmessage = ({ data: m }) => {
+      if (m.type === 'trying') { trying = true; arm(12000); }
+      if (m.type === 'ready') { ready = true; clearTimeout(tm); engine = m.engine; maxHands = m.hands; store.set('engine', engine); console.info('manos', JSON.stringify(m)); ok(); }
+      if (m.type === 'result') { busy = false; errs = 0; S.ms = Math.round(m.ms); fpsN++; track(m, performance.now()); }
+      if (m.type === 'error') { console.warn(m.message); busy = false; if (!ready) { clearTimeout(tm); no(Error(m.message)); } else if (++errs === 20) { worker.terminate(); worker = null; store.set('engine', ''); say('Perdí el seguimiento de manos. Recarga la página.'); } }
+    };
+    try { const img = await shot(); worker.postMessage({ type: 'init', base, model: buf, img, engine: use, hands: +store.get('hands', 0) }, [img]); } catch (e) { clearTimeout(tm); no(e); }
+  });
+}
 async function loadHands(ck = quiet, cm = quiet) {
-  if (lm) { ck.end(true, 'listo'); cm.end(true, 'listo'); return; }
+  if (lm || worker) { ck.end(true, 'listo'); cm.end(true, 'listo'); return; }
   const base = new URL('lib/', import.meta.url).href;
-  const { HandLandmarker } = await import(base + 'vision_bundle.mjs');
   const [, model] = await Promise.all([grab(base + 'vision_wasm_internal.wasm', 9574032, f => ck.p(f)), grab(base + 'hand_landmarker.task', 7819105, f => cm.p(f))]);
   const buf = new Uint8Array(await model.arrayBuffer());
+  ck.p(.9);
+  try { await startWorker(base, buf, store.get('engine', '')); ck.end(true, engine === 'GPU' ? 'gráfico' : 'procesador'); cm.end(true, maxHands > 1 ? '2 manos' : '1 mano'); return; }
+  catch (e) { console.warn('sin hilo aparte', e); worker?.terminate(); worker = null; store.set('engine', ''); }
+  const { HandLandmarker } = await import(base + 'vision_bundle.mjs');
   const make = async delegate => HandLandmarker.createFromOptions({ wasmLoaderPath: base + 'vision_wasm_internal.js', wasmBinaryPath: base + 'vision_wasm_internal.wasm' }, { baseOptions: { modelAssetBuffer: buf.slice(), delegate }, runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: .5, minTrackingConfidence: .5 });
-  try { lm = await make('GPU'); } catch (e) { console.warn('GPU no disponible', e); lm = await make('CPU'); }
+  const [first, second] = lite ? ['CPU', 'GPU'] : ['GPU', 'CPU'];
+  try { lm = await make(first); } catch (e) { console.warn(first + ' no disponible', e); lm = await make(second); }
+  setHands(+store.get('hands', 0) || (lite ? 1 : 2));
   ck.end(true, 'listo'); cm.end(true, 'listo');
 }
 async function wake() {
@@ -685,8 +732,9 @@ async function wake() {
   k4.end(heard, heard ? 'en línea' : 'sin acceso');
   await new Promise(r => setTimeout(r, 900));
   S.awake = true; booting = false; $('#boot').classList.add('gone'); stats();
-  say(why || `Bienvenido a casa, ${who()}. Todos los sistemas en línea.`);
-  if (!why && !heard) caption(micWhy);
+  say(why || `Bienvenido a casa, ${who()}. ${heard ? 'Todos los sistemas en línea.' : 'Tus manos están en línea.'}`);
+  if (!heard) micBlocked = true;
+  if (!why && !heard) caption(micWhy + '\nMientras, toca Micrófono para hablar con el del teclado.');
 }
 
 /* ---------- inicio ---------- */
@@ -699,6 +747,14 @@ try { if (sessionStorage.getItem('jarvis.back')) { sessionStorage.removeItem('ja
 $('#perm').onclick = () => openPanel('accesos');
 $('#start').onclick = wake; $('#who').onkeydown = e => { if (e.key === 'Enter') wake(); };
 $('#mode').onclick = () => act.modo(!S.holo);
-$('#mic').onclick = async () => { if (S.voice || wantMic) return deaf(); if (await listen()) caption('Te escucho.'); else say(micWhy); };
-$('#ask').onsubmit = e => { e.preventDefault(); const v = $('#q').value.trim(); $('#q').value = ''; if (v) command(v, true); };
+// Si Chrome niega el microfono, el del teclado si sirve: se enfoca el cuadro y se envia solo al terminar de hablar.
+let micBlocked = false, viaKeys = false, keysT = 0;
+$('#mic').onclick = async () => {
+  if (S.voice || wantMic) return deaf();
+  if (micBlocked) { viaKeys = true; $('#q').placeholder = 'Toca el micrófono del teclado y habla'; $('#q').focus(); return caption('Toca el micrófono de tu teclado y habla. Se envía solo.'); }
+  if (await listen()) caption('Te escucho.'); else { micBlocked = true; caption(micWhy + '\nMientras, toca Micrófono otra vez para hablar con el del teclado.'); }
+};
+$('#ask').onsubmit = e => { e.preventDefault(); clearTimeout(keysT); const v = $('#q').value.trim(); $('#q').value = ''; if (v) command(v, true); };
+$('#q').oninput = () => { clearTimeout(keysT); if (viaKeys && $('#q').value.trim()) keysT = setTimeout(() => $('#ask').requestSubmit(), 1800); };
+if (lite) stage.classList.add('lite');
 size(); requestAnimationFrame(loop);
