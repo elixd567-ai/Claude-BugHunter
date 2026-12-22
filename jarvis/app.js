@@ -635,7 +635,7 @@ function loop(t) {
   if (!S.awake) return bootDraw(t);
   if (S.camera && cam.readyState > 1 && cam.currentTime !== lastTime) {
     if (worker && !busy) { lastTime = cam.currentTime; send(); }
-    else if (lm) { lastTime = cam.currentTime; try { track(lm.detectForVideo(cam, t), t); fpsN++; } catch (e) { console.error(e); lm = null; say('Perdí el seguimiento de manos. Recarga la página.'); } }
+    else if (lm && !busy) { lastTime = cam.currentTime; detectHere(); }
   }
   if (t - fpsT > 1000) { const d = t - fpsT; S.fps = Math.round(fpsN * 1000 / d); S.cam = Math.round(camN * 1000 / d); fpsN = camN = 0; fpsT = t; if (!lite && S.camera && (slow = S.fps < 12 ? slow + 1 : 0) > 3) goLite(); }
   glide(dt, t);
@@ -649,6 +649,11 @@ async function shot() { // imagen chica: el modelo solo usa 192 a 224 px
 async function send() {
   busy = true;
   try { const img = await shot(); worker.postMessage({ type: 'frame', img }, [img]); } catch { busy = false; }
+}
+async function detectHere() { // respaldo sin hilo aparte
+  busy = true;
+  try { const img = await shot(), t = performance.now(), r = lm.detectForVideo(img, t); img.close(); fpsN++; track(r, t); }
+  catch (e) { console.error(e); lm = null; say('Perdí el seguimiento de manos. Recarga la página.'); } finally { busy = false; }
 }
 function setHands(n) { maxHands = n; store.set('hands', n); if (worker) worker.postMessage({ type: 'hands', n }); else lm?.setOptions({ numHands: n }); return n > 1 ? 'Dos manos' : 'Una mano, más rápido'; }
 function goLite() { // equipo lento: menos pixeles para camara y dibujo
@@ -709,7 +714,7 @@ async function loadHands(ck = quiet, cm = quiet) {
   try { await startWorker(base, buf, store.get('engine', '')); ck.end(true, engine === 'GPU' ? 'gráfico' : 'procesador'); cm.end(true, maxHands > 1 ? '2 manos' : '1 mano'); return; }
   catch (e) { console.warn('sin hilo aparte', e); worker?.terminate(); worker = null; store.set('engine', ''); }
   const { HandLandmarker } = await import(base + 'vision_bundle.mjs');
-  const make = async delegate => HandLandmarker.createFromOptions({ wasmLoaderPath: base + 'vision_wasm_internal.js', wasmBinaryPath: base + 'vision_wasm_internal.wasm' }, { baseOptions: { modelAssetBuffer: buf.slice(), delegate }, runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: .5, minTrackingConfidence: .5 });
+  const make = async delegate => HandLandmarker.createFromOptions({ wasmLoaderPath: base + 'vision_wasm_internal.js', wasmBinaryPath: base + 'vision_wasm_internal.wasm' }, { baseOptions: { modelAssetBuffer: buf.slice(), delegate }, runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: .5, minHandPresenceConfidence: .45, minTrackingConfidence: .45 });
   const [first, second] = lite ? ['CPU', 'GPU'] : ['GPU', 'CPU'];
   try { lm = await make(first); } catch (e) { console.warn(first + ' no disponible', e); lm = await make(second); }
   setHands(+store.get('hands', 0) || (lite ? 1 : 2));
