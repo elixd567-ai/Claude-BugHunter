@@ -1,0 +1,582 @@
+// Jarvis holo mesa: camara + manos (MediaPipe) + voz + paneles.
+const $ = s => document.querySelector(s);
+const stage = $('#stage'), cam = $('#cam'), ink = $('#ink').getContext('2d');
+const back = $('#back').getContext('2d'), front = $('#front').getContext('2d');
+const C = { blue: '#35b6ff', green: '#2dff9a', amber: '#ffb02e', red: '#ff4559' };
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const store = {
+  get(k, d) { try { return localStorage.getItem('jarvis.' + k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('jarvis.' + k, v); } catch { /* sin almacenamiento */ } }
+};
+const S = { awake: false, holo: false, draw: false, camera: false, voice: false, speaking: false, thinking: false, fps: 0, t0: Date.now() };
+let W = 0, H = 0;
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const plain = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[¿?¡!.,]/g, ' ').replace(/\s+/g, ' ').trim();
+const who = () => store.get('who', 'señor');
+
+/* ---------- iconos ---------- */
+const ICON = {
+  forma: 'M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10',
+  reloj: 'M12 3a9 9 0 100 18 9 9 0 000-18M12 7v5l3 3',
+  tiempo: 'M6 3h12M6 21h12M7 3c0 5 10 13 10 18M17 3c0 5-10 13-10 18',
+  notas: 'M5 3h14v18H5zM8 8h8M8 12h8M8 16h5',
+  foto: 'M3 7h4l2-3h6l2 3h4v13H3zM12 9a4 4 0 100 8 4 4 0 000-8',
+  sistema: 'M4 19V9M9 19V5M14 19v-7M19 19V8',
+  dibujar: 'M4 20l1-5L16 4l4 4L9 19zM13 7l4 4',
+  ver: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12M12 9a3 3 0 100 6 3 3 0 000-6',
+  limpiar: 'M5 7h14M9 7V4h6v3M7 7l1 14h8l1-14',
+  modo: 'M12 3a9 9 0 100 18 9 9 0 000-18M12 8a4 4 0 100 8 4 4 0 000-8',
+  x: 'M6 6l12 12M18 6L6 18'
+};
+const icon = n => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ic'); p.setAttribute('d', ICON[n]); s.append(p); return s;
+};
+const TOOLS = [['forma', 'Figura'], ['reloj', 'Reloj'], ['tiempo', 'Timer'], ['notas', 'Notas'], ['foto', 'Foto'], ['sistema', 'Sistema'], ['dibujar', 'Dibujar'], ['ver', '¿Qué ves?'], ['limpiar', 'Limpiar'], ['modo', 'Núcleo']];
+const RADIAL = TOOLS.slice(0, 8);
+
+/* ---------- sonido ---------- */
+let ac;
+function beep(f = 660, f2 = f, d = .09, v = .05, type = 'sine') {
+  if (!ac) return;
+  const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+  o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f2, t + d);
+  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + d);
+  o.connect(g).connect(ac.destination); o.start(); o.stop(t + d);
+}
+
+/* ---------- capacidades de claude.ai (null fuera de ahi) ---------- */
+const cap = {};
+for (const n of ['tts', 'sample', 'downloads']) window.claude?.use?.(n).then(v => { cap[n] = v; }, () => {});
+async function save(filename, blob) {
+  if (window.claude?.use) {
+    if (!cap.downloads) return say('Aquí no puedo guardar archivos.');
+    try { await cap.downloads.save({ filename, data: blob }); say('Archivo listo.'); } catch { say('No se guardó el archivo.'); }
+    return;
+  }
+  const a = el('a', { href: URL.createObjectURL(blob), download: filename }); a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+/* ---------- voz de salida ---------- */
+let sayId = 0, muteUntil = 0;
+function caption(text, heard, sources) {
+  const box = $('#say'); box.replaceChildren();
+  if (heard) box.append(el('small', { textContent: heard }));
+  box.append(text);
+  if (sources?.length) {
+    const d = el('div');
+    for (const s of sources.slice(0, 3)) if (/^https?:\/\//.test(s.url)) d.append(el('a', { href: s.url, target: '_blank', rel: 'noopener', textContent: (s.title || s.url).slice(0, 40) }));
+    box.append(d);
+  }
+}
+function localVoice(text) {
+  return new Promise(done => {
+    if (!window.speechSynthesis) return done();
+    const u = new SpeechSynthesisUtterance(text), vs = speechSynthesis.getVoices().filter(v => v.lang.startsWith('es'));
+    u.voice = vs.find(v => /jorge|diego|pablo|raul|juan|alvaro|male/i.test(v.name)) || vs[0] || null;
+    u.lang = u.voice?.lang || 'es-MX'; u.pitch = .8; u.rate = 1.08; u.onend = u.onerror = done;
+    speechSynthesis.speak(u); setTimeout(done, 2500 + text.length * 95);
+  });
+}
+async function say(text, { heard, sources } = {}) {
+  const id = ++sayId;
+  caption(text, heard, sources); hush(false); S.speaking = true;
+  try {
+    if (cap.tts) await cap.tts.speak(text.slice(0, 1900), { voice: 'rounded' }).catch(e => { if (id === sayId && e?.code !== 'viewer_stopped') return localVoice(text); });
+    else await localVoice(text);
+  } catch { /* el texto queda en pantalla */ }
+  if (id === sayId) { S.speaking = false; muteUntil = performance.now() + 500; }
+}
+function hush(end = true) { if (end) { sayId++; S.speaking = false; } try { cap.tts?.stop()?.catch?.(() => {}); window.speechSynthesis?.cancel(); } catch { /* nada que callar */ } }
+
+/* ---------- voz de entrada ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec, wantMic = false;
+function micUI() { $('#mic').setAttribute('aria-pressed', S.voice); $('#mic').textContent = S.voice ? 'Te escucho' : 'Micrófono'; }
+function listen() {
+  return new Promise(done => {
+    if (!SR) return done(false);
+    wantMic = true;
+    rec = new SR(); rec.lang = 'es-MX'; rec.continuous = true; rec.interimResults = true;
+    let fails = 0;
+    rec.onstart = () => { S.voice = true; micUI(); done(true); };
+    rec.onerror = e => { if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(e.error)) { wantMic = false; done(false); } else if (e.error === 'network') fails++; };
+    rec.onend = () => {
+      S.voice = false;
+      if (wantMic && fails < 5) setTimeout(() => { try { rec.start(); } catch { /* ya activo */ } }, 250);
+      else { wantMic = false; micUI(); done(false); }
+    };
+    rec.onresult = e => {
+      const r = e.results[e.results.length - 1], text = r[0].transcript.trim();
+      const busy = S.speaking || performance.now() < muteUntil;
+      if (busy) { if (/callate|silencio|para ya/.test(plain(text))) { hush(); caption('En silencio.'); } return; }
+      if (!r.isFinal) { if (!S.thinking) caption('', text); return; }
+      command(text, false);
+    };
+    try { rec.start(); } catch { done(false); }
+  });
+}
+
+/* ---------- acciones (las usan voz, menu y el cerebro) ---------- */
+const NUM = { un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, quince: 15, veinte: 20, treinta: 30, media: 30 };
+const SHAPES = { cubo: 'cubo', caja: 'cubo', piramide: 'piramide', esfera: 'esfera', bola: 'esfera', planeta: 'esfera', dona: 'dona', anillo: 'dona', engrane: 'engrane', engranaje: 'engrane', diamante: 'diamante', gema: 'diamante' };
+const act = {
+  abrir(id) { if (id === 'dibujar') return act.dibujar(true); if (id === 'ver') return look(); if (!BUILD[id]) return 'Ese panel no existe'; openPanel(id); return 'Abierto'; },
+  cerrar(id) { if (id === 'dibujar') return act.dibujar(false); panels.get(id)?.close(); return 'Cerrado'; },
+  limpiar() { for (const p of [...panels.values()]) p.close(); ink.clearRect(0, 0, W, H); act.dibujar(false); return 'Mesa limpia'; },
+  modo(holo) {
+    S.holo = holo; stage.classList.toggle('holo', holo);
+    $('#mode').textContent = holo ? 'Núcleo' : 'Holo mesa';
+    const b = $('#dock [data-id=modo]'); if (b) b.lastChild.textContent = holo ? 'Núcleo' : 'Holo mesa';
+    beep(300, 900, .3); return 'Listo';
+  },
+  dibujar(on = !S.draw) { S.draw = on; $('#dock [data-id=dibujar]').setAttribute('aria-pressed', on); return on ? 'Dibujo activado' : 'Dibujo apagado'; },
+  figura(n) { const p = openPanel('forma'); p.api.set(SHAPES[plain(n || '')] || 'cubo'); return 'Figura lista'; },
+  imprimir() { openPanel('forma').api.print(); return 'Simulación de impresión en marcha'; },
+  timer(sec) { openPanel('tiempo').api.go(Math.max(1, Math.min(86400, Math.round(+sec) || 60))); return 'Timer en marcha'; },
+  nota(t) { openPanel('notas').api.add(t); return 'Anotado'; },
+  dormir() { S.awake = false; act.limpiar(); act.modo(false); $('#intro').hidden = false; $('#intro').style.display = 'grid'; $('#checks').hidden = true; $('#boot').classList.remove('gone'); return 'Dormido'; }
+};
+const PANEL_WORDS = [['forma', /figura|forma|3d|holograma|modelo/], ['reloj', /reloj/], ['tiempo', /timer|temporizador|cronometro/], ['notas', /notas?\b|bloc/], ['foto', /foto|selfie/], ['sistema', /sistema|diagnostico/], ['dibujar', /dibuj|pizarra/]];
+
+function command(raw, typed) {
+  const t = plain(raw); if (!t) return;
+  const named = /\b(jarvis|yarvis|harvis|jarbis|yarbis)\b/.test(t);
+  const c = t.replace(/\b(jarvis|yarvis|harvis|jarbis|yarbis)\b/g, '').trim();
+  const ok = (fn, text) => { fn(); beep(700, 1100); say(text, { heard: raw }); return true; };
+  if (!S.awake) { if (/despierta|despertar|wake up/.test(c)) wake(); return; }
+  if (/^(duermete|descansa|a dormir|apagate)/.test(c)) { say('Descansando. Hasta luego, ' + who() + '.'); return act.dormir(); }
+  if (/callate|silencio/.test(c)) { hush(); return caption('En silencio.', raw); }
+  if (/que ves|que estoy (mostrando|sosteniendo|agarrando)|mira esto|que tengo en la mano/.test(c)) return look(raw);
+  let m;
+  const words = c.split(' ').length;
+  // Las ordenes locales son frases cortas; lo largo va al cerebro.
+  if (words <= 9) {
+    if (/holo ?(mesa|desk|des)|modo holo/.test(c)) return ok(() => act.modo(true), 'La holo mesa está abierta, ' + who() + '.');
+    if (/\bnucleo\b|pantalla principal|modo normal/.test(c)) return ok(() => act.modo(false), 'De vuelta al núcleo.');
+    if (/(cierra|quita|borra|limpia)\w* ?(todo|la mesa|los paneles)|^limpia$/.test(c)) return ok(act.limpiar, 'Mesa limpia.');
+    if (/(borra|limpia|quita).*dibujo/.test(c)) return ok(() => { ink.clearRect(0, 0, W, H); act.dibujar(false); }, 'Dibujo borrado.');
+    if (/^(cancela|deten|para)\b.*(impresion|imprimir)/.test(c)) return ok(() => panels.get('forma')?.api.stop(), 'Impresión cancelada.');
+    if (/imprim/.test(c)) return ok(act.imprimir, 'Empiezo la simulación de impresión. Puedes bajar el archivo STL.');
+    if ((m = c.match(/(\d+|un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|quince|veinte|treinta|media) ?(segundo|minuto|hora)s?/)) && /timer|temporizador|avisa|cuenta|alarma|pon/.test(c)) {
+      const n = +m[1] || NUM[m[1]];
+      const sec = m[1] === 'media' ? 1800 : n * { segundo: 1, minuto: 60, hora: 3600 }[m[2]];
+      return ok(() => act.timer(sec), 'Timer de ' + m[0] + ' en marcha.');
+    }
+    if (/que hora es|dime la hora/.test(c)) return ok(() => {}, 'Son las ' + new Date().toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit' }) + '.');
+    if (/toma.*foto|sacame.*foto|^foto$|selfie/.test(c)) return ok(() => openPanel('foto').api.shoot(), 'Sonríe.');
+    const close = /^(cierra|quita|deja de)/.test(c), open = /^(abre|abreme|muestra|muestrame|pon|ponme|activa|quiero|saca|vamos a|haz|hazme|crea|dibuja|dibujar)\b/.test(c);
+    const shape = Object.keys(SHAPES).find(s => new RegExp('\\b' + s + '\\b').test(c));
+    if (shape && (open || words <= 2)) return ok(() => act.figura(shape), 'Aquí tienes tu ' + shape + '.');
+    const p = PANEL_WORDS.find(([, r]) => r.test(c));
+    if (p && (open || close || words <= 2)) return ok(() => act[close ? 'cerrar' : 'abrir'](p[0]), close ? 'Cerrado.' : p[0] === 'dibujar' ? 'Pellizca y dibuja en el aire.' : 'Abierto.');
+  }
+  if (/^(anota|apunta|toma nota)\b/.test(c)) {
+    const n = raw.replace(/^\W*(jarvis\W+)?(anota|apunta|toma nota)( de)?( que)?\W*/i, '');
+    return ok(() => n && act.nota(n), n ? 'Anotado.' : 'Dime qué anoto.');
+  }
+  if (typed || named) { if (!c) return say('Dime, ' + who() + '.', { heard: raw }); ask(raw); }
+  else caption('Di "Jarvis" antes de una pregunta.', raw);
+}
+
+/* ---------- cerebro ---------- */
+const chat = [];
+const persona = () => `Eres Jarvis, un asistente con humor seco y elegante. Hablas español. Llamas a la persona "${who()}". Tu respuesta se lee en voz alta: una o dos frases, sin markdown ni emojis. Hora local: ${new Date().toLocaleString('es')}. No controlas aparatos reales ni impresoras: solo esta pantalla. Si no sabes algo, dilo.`;
+const uiTool = {
+  name: 'pantalla', description: 'Cambia la holo mesa. Úsala solo si piden algo de la pantalla.',
+  inputSchema: { type: 'object', properties: { accion: { type: 'string', enum: ['abrir', 'cerrar', 'limpiar', 'holo', 'nucleo', 'figura', 'imprimir', 'timer', 'nota'] }, valor: { type: 'string', description: 'abrir/cerrar: forma, reloj, tiempo, notas, foto, sistema o dibujar. figura: cubo, piramide, esfera, dona, engrane o diamante. timer: segundos. nota: el texto.' } }, required: ['accion'] },
+  execute({ accion, valor }) { if (accion === 'holo' || accion === 'nucleo') return act.modo(accion === 'holo'); return Object.hasOwn(act, accion) ? act[accion](valor) : 'Acción desconocida'; }
+};
+function brainError(e, heard) {
+  say(e?.code === 'rate_limited' ? 'Voy muy rápido. Dame un minuto.' : e?.code === 'not_granted' ? 'No tengo permiso para pensar. Las órdenes de pantalla siguen funcionando.' : 'No pude responder. Inténtalo otra vez.', { heard });
+}
+async function ask(raw) {
+  if (!cap.sample) return say('Mi cerebro solo funciona dentro de claude.ai. Las órdenes de pantalla sí sirven.', { heard: raw });
+  if (S.thinking) return;
+  S.thinking = true; caption('Pensando…', raw); beep(500, 700);
+  try {
+    const live = /clima|tiempo hace|noticia|precio|dolar|resultado|quien gano|hoy|ultim|busca/.test(plain(raw)) && (await cap.sample.limits().catch(() => ({}))).webSearch;
+    const msgs = [...chat.slice(-8), { role: 'user', content: raw }];
+    msgs[0] = { role: 'user', content: persona() + '\n\n' + msgs[0].content };
+    const r = await cap.sample(msgs, { cache: false, ...(live ? { webSearch: true } : { tools: [uiTool] }) });
+    const text = r.text.trim() || 'Hecho.';
+    chat.push({ role: 'user', content: raw }, { role: 'assistant', content: text });
+    say(text, { heard: raw, sources: r.sources });
+  } catch (e) { brainError(e, raw); } finally { S.thinking = false; }
+}
+function frame(w = 768) {
+  const c = el('canvas'); c.width = w; c.height = Math.round(w * cam.videoHeight / cam.videoWidth);
+  const x = c.getContext('2d'); x.translate(w, 0); x.scale(-1, 1); x.drawImage(cam, 0, 0, w, c.height); return c;
+}
+const toBlob = (c, type = 'image/jpeg') => new Promise(r => c.toBlob(r, type, .9));
+async function look(raw = '¿Qué ves?') {
+  if (!S.camera) return say('No tengo cámara ahora mismo.', { heard: raw });
+  if (!cap.sample) return say('Para entender lo que veo tengo que estar dentro de claude.ai.', { heard: raw });
+  if (S.thinking) return;
+  S.thinking = true; caption('Mirando…', raw); beep(400, 1200, .25);
+  try {
+    if (!(await cap.sample.limits()).images) return say('Aquí no puedo analizar imágenes.', { heard: raw });
+    const r = await cap.sample([{ role: 'user', content: persona() + '\n\nEsta es una captura de la cámara, en espejo. Responde: ' + raw }], { images: [await toBlob(frame())], cache: false });
+    say(r.text.trim(), { heard: raw });
+  } catch (e) { brainError(e, raw); } finally { S.thinking = false; }
+}
+
+/* ---------- paneles ---------- */
+const panels = new Map(); let z = 10;
+const NAMES = Object.fromEntries(TOOLS); NAMES.forma = 'Figura 3D'; NAMES.tiempo = 'Temporizador';
+const SLOT = { forma: [.78, .4], reloj: [.18, .24], tiempo: [.18, .55], notas: [.46, .55], foto: [.46, .36], sistema: [.46, .2] };
+const btn = (text, on, cls = '') => el('button', { textContent: text, onclick: on, className: cls });
+const row = (...b) => el('div', { className: 'row' }, ...b);
+
+function openPanel(id) {
+  let p = panels.get(id); if (p) { focus(p); return p; }
+  const narrow = W < 640, [sx, sy] = SLOT[id], body = el('div', { className: 'body' });
+  p = { id, holds: new Map(), s: narrow ? .92 : 1, x: narrow ? W / 2 : W * sx, y: H * (narrow ? .36 : sy) };
+  const inner = el('div', {}, el('header', {}, NAMES[id], el('button', { ariaLabel: 'Cerrar ' + NAMES[id], onclick: () => p.close() }, icon('x'))), body);
+  p.el = el('div', { className: 'panel' + (id === 'forma' || id === 'foto' ? ' big' : '') }, inner);
+  p.el._panel = p;
+  p.close = () => { p.api.end?.(); p.el.remove(); panels.delete(id); beep(500, 200); };
+  $('#panels').append(p.el); panels.set(id, p);
+  p.api = BUILD[id](body, p) || {};
+  p.api.tick?.(0);
+  const roof = 64, floor = H - $('#bottom').offsetHeight + $('#say').offsetHeight, h = p.el.offsetHeight; // cabe entre cabecera y dock
+  p.s = Math.max(.6, Math.min(p.s, (floor - roof) / h));
+  p.y = Math.max(roof + h * p.s / 2, Math.min(floor - h * p.s / 2, p.y));
+  focus(p); place(p); beep(400, 1000, .14); return p;
+}
+function focus(p) { for (const q of panels.values()) q.el.classList.toggle('top', q === p); p.el.style.zIndex = ++z % 1000 + 1; if (z > 900) z = 10; }
+function place(p) {
+  const w = p.el.offsetWidth, h = p.el.offsetHeight, ry = calm ? 0 : (p.x / W - .5) * -22, rx = calm ? 0 : (p.y / H - .5) * 8;
+  p.el.style.transform = `translate(${p.x - w / 2}px,${p.y - h / 2}px) perspective(900px) rotateY(${ry}deg) rotateX(${rx}deg) scale(${p.s})`;
+}
+function rebase(p) { p.base = { x: p.x, y: p.y, s: p.s, ...grip(p) }; p.el.classList.toggle('held', p.holds.size > 0); }
+function grip(p) {
+  const h = [...p.holds.values()]; if (!h.length) return {};
+  const mx = h.reduce((a, b) => a + b.x, 0) / h.length, my = h.reduce((a, b) => a + b.y, 0) / h.length;
+  return { mx, my, d: h.length > 1 ? Math.hypot(h[0].x - h[1].x, h[0].y - h[1].y) : 0 };
+}
+function movePanel(p) {
+  const g = grip(p), b = p.base;
+  p.x = b.x + g.mx - b.mx; p.y = b.y + g.my - b.my;
+  if (b.d && g.d) p.s = Math.min(2.4, Math.max(.45, b.s * g.d / b.d));
+  place(p);
+}
+function dropPanel(p) {
+  if (p.holds.size) return;
+  if (p.x < 0 || p.x > W || p.y < 0 || p.y > H) return p.close(); // lanzado fuera
+  beep(520, 380);
+}
+
+/* ---------- figuras 3D ---------- */
+function mesh(kind) {
+  const v = [], f = [], { sin, cos, PI } = Math;
+  const grid = (n, m, fn) => { // superficie cerrada en u
+    for (let j = 0; j <= m; j++) for (let i = 0; i < n; i++) v.push(fn(i / n * 2 * PI, j / m));
+    for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) { const a = j * n + i, b = j * n + (i + 1) % n; f.push([a, b, b + n, a + n]); }
+  };
+  if (kind === 'cubo') { for (const y of [-1, 1]) for (const [x, zz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) v.push([x * .8, y * .8, zz * .8]); f.push([0, 1, 2, 3], [7, 6, 5, 4]); for (let i = 0; i < 4; i++) { const k = (i + 1) % 4; f.push([i, i + 4, k + 4, k]); } }
+  if (kind === 'piramide') { v.push([-1, -.8, -1], [1, -.8, -1], [1, -.8, 1], [-1, -.8, 1], [0, 1, 0]); f.push([0, 1, 2, 3], [1, 0, 4], [2, 1, 4], [3, 2, 4], [0, 3, 4]); }
+  if (kind === 'esfera') grid(20, 12, (u, t) => [cos(u) * sin(t * PI) * 1.05, -cos(t * PI) * 1.05, sin(u) * sin(t * PI) * 1.05]);
+  if (kind === 'dona') grid(26, 12, (u, t) => { const r = .8 + .36 * cos(t * 2 * PI); return [r * cos(u), .36 * sin(t * 2 * PI), r * sin(u)]; });
+  if (kind === 'diamante') { const n = 8; v.push([0, -1.15, 0]); for (let i = 0; i < n; i++) v.push([cos(i / n * 2 * PI) * 1.05, .3, sin(i / n * 2 * PI) * 1.05]); for (let i = 0; i < n; i++) v.push([cos((i + .5) / n * 2 * PI) * .6, .75, sin((i + .5) / n * 2 * PI) * .6]); f.push([...Array(n).keys()].map(i => 9 + n - 1 - i)); for (let i = 0; i < n; i++) { const k = (i + 1) % n; f.push([0, 1 + i, 1 + k], [1 + i, 9 + i, 1 + k], [9 + i, 9 + k, 1 + k]); } }
+  if (kind === 'engrane') { const n = 40; for (const y of [-.28, .28]) for (const inn of [0, 1]) for (let i = 0; i < n; i++) { const r = inn ? .42 : i % 4 < 2 ? 1.15 : .88, a = i / n * 2 * PI; v.push([r * cos(a), y, r * sin(a)]); } for (let i = 0; i < n; i++) { const k = (i + 1) % n; f.push([i, k, n + k, n + i], [2 * n + i, 3 * n + i, 3 * n + k, 2 * n + k], [i, 2 * n + i, 2 * n + k, k], [n + i, n + k, 3 * n + k, 3 * n + i]); } }
+  return { v: v.map(p => p.map(n => Math.round(n * 1e6) / 1e6)), f };
+}
+const cross = (a, b, c) => { const u = a.map((_, i) => b[i] - a[i]), w = a.map((_, i) => c[i] - a[i]); const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...n) || 1; return n.map(q => q / l); };
+function normal(pts) { const n = cross(pts[0], pts[1], pts[2]); return n.some(Boolean) || pts.length < 4 ? n : cross(pts[0], pts[2], pts[3]); }
+function stl({ v, f }) { // binario, en mm, Z arriba, apoyado en la base
+  const low = Math.min(...v.map(p => p[1])), P = v.map(([x, y, q]) => [x * 20, -q * 20, (y - low) * 20]), tris = [];
+  for (const q of f) for (let i = 1; i < q.length - 1; i++) { const t = [P[q[0]], P[q[i]], P[q[i + 1]]]; if (cross(...t).some(Boolean)) tris.push(t); }
+  let vol = 0; for (const [a, b, c] of tris) vol += a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+  if (vol < 0) for (const t of tris) t.reverse();
+  const d = new DataView(new ArrayBuffer(84 + tris.length * 50)); d.setUint32(80, tris.length, true); let o = 84;
+  for (const t of tris) { for (const q of [cross(...t), ...t]) for (const n of q) { d.setFloat32(o, n, true); o += 4; } o += 2; }
+  return new Blob([d], { type: 'model/stl' });
+}
+
+const local = (c, p) => { const r = c.getBoundingClientRect(); return [(p.x - r.left) / r.width * c.width, (p.y - r.top) / r.height * c.height]; };
+const BUILD = {
+  forma(b) {
+    const c = el('canvas', { width: 720, height: 500 }), x = c.getContext('2d'), st = { kind: 'cubo', m: mesh('cubo'), rx: .5, ry: .6, vy: calm ? 0 : .008, vx: 0, zoom: 1, print: -1, held: 0 };
+    const picks = ['cubo', 'esfera', 'piramide', 'dona', 'engrane', 'diamante'].map(k => { const q = btn(k === 'piramide' ? 'pirámide' : k, () => api.set(k)); q.dataset.k = k; return q; });
+    const status = el('div', { className: 'g' }, el('span', { textContent: 'Pellizca la figura para girarla' }));
+    const go = btn('Imprimir', () => st.print >= 0 && st.print < 1 ? api.stop() : api.print(), 'go'), dl = btn('Bajar STL', () => save('jarvis-' + st.kind + '.stl', stl(st.m)));
+    const hs = new Map();
+    c._grab = {
+      down(p) { hs.set(p.id, [p.x, p.y]); st.gap = 0; }, up(p) { hs.delete(p.id); st.gap = 0; },
+      move(p) {
+        const o = hs.get(p.id); if (!o) return;
+        if (hs.size === 1) { st.vy = (p.x - o[0]) * .011; st.vx = (p.y - o[1]) * .011; st.ry += st.vy; st.rx += st.vx; }
+        hs.set(p.id, [p.x, p.y]);
+        if (hs.size > 1) { const [a, q] = [...hs.values()], d = Math.hypot(a[0] - q[0], a[1] - q[1]); if (st.gap) st.zoom = Math.min(2, Math.max(.4, st.zoom * d / st.gap)); st.gap = d; }
+      }
+    };
+    const grid = row(...picks); grid.id = 'picks'; b.append(c, status, grid, row(go, dl));
+    const api = {
+      set(k) { st.kind = k; st.m = mesh(k); api.stop(); for (const q of picks) q.setAttribute('aria-pressed', q.dataset.k === k); },
+      print() { st.print = 0; go.textContent = 'Cancelar'; go.className = 'no'; beep(200, 800, .4); },
+      stop() { st.print = -1; go.textContent = 'Imprimir'; go.className = 'go'; status.firstChild.textContent = 'Pellizca la figura para girarla'; },
+      tick(dt) {
+        if (!hs.size) { st.ry += st.vy; st.rx += st.vx; st.vx *= .94; st.vy += ((calm ? 0 : .008) - st.vy) * .04; }
+        if (st.print >= 0 && st.print < 1) {
+          st.print = Math.min(1, st.print + dt / 9000); status.firstChild.textContent = 'Simulación de impresión: ' + Math.round(st.print * 100) + ' %';
+          if (st.print === 1) { go.textContent = 'Imprimir'; go.className = 'go'; status.firstChild.textContent = 'Simulación completa. Baja el STL para tu impresora.'; say('Simulación completa, ' + who() + '.'); }
+        }
+        const col = hs.size ? [45, 255, 154] : [53, 182, 255], sy = Math.sin(st.ry), cy = Math.cos(st.ry), sx = Math.sin(st.rx), cx = Math.cos(st.rx);
+        const P = st.m.v.map(([a, q, d]) => { const X = a * cy + d * sy, Z = d * cy - a * sy; return [X, q * cx - Z * sx, q * sx + Z * cx]; });
+        const px = p => { const k = 150 * st.zoom * 4 / (4 - p[2]); return [360 + p[0] * k, 235 - p[1] * k]; };
+        const fs = st.m.f.map(q => { const pts = q.map(i => P[i]); return { q, pts, d: pts.reduce((s, p) => s + p[2], 0) / pts.length, y: q.reduce((s, i) => s + st.m.v[i][1], 0) / q.length }; }).sort((a, q) => a.d - q.d);
+        x.clearRect(0, 0, 720, 500); x.lineWidth = 2; x.lineJoin = 'round';
+        x.strokeStyle = 'rgba(53,182,255,.35)'; for (let i = 1; i < 4; i++) { x.beginPath(); x.ellipse(360, 435, i * 95, i * 18, 0, 0, 7); x.stroke(); }
+        for (const { q, pts, y } of fs) {
+          const n = normal(pts), lit = .35 + .65 * Math.abs(n[0] * .3 + n[1] * .6 + n[2] * .74), solid = st.print < 0 || (y + 1.15) / 2.3 <= st.print;
+          x.beginPath(); pts.forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](...px(p))); x.closePath();
+          if (solid) { x.fillStyle = `rgba(${col.map(k => k * lit | 0)},.82)`; x.fill(); }
+          x.strokeStyle = `rgba(${solid ? '190,235,255,.6' : col + ',.3'})`; x.stroke();
+        }
+        if (st.print >= 0 && st.print < 1) { x.strokeStyle = C.amber; x.lineWidth = 4; const y = 410 - st.print * 350; x.beginPath(); x.moveTo(140, y); x.lineTo(580, y); x.stroke(); }
+      }
+    };
+    api.set('cubo'); return api;
+  },
+  reloj(b) {
+    const h = el('div', { className: 'huge' }), d = el('div', { className: 'sub' }); b.append(h, d);
+    return { tick() { const n = new Date(), s = n.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }); if (h.textContent !== s) { h.textContent = s; d.textContent = n.toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' }); } } };
+  },
+  tiempo(b) {
+    let end = 0, left = 0, total = 0; const h = el('div', { className: 'huge', textContent: '00:00' }), bar = el('span'), pause = btn('Pausa', () => { if (end) { left = end - Date.now(); end = 0; pause.textContent = 'Seguir'; } else if (left > 0) { end = Date.now() + left; left = 0; pause.textContent = 'Pausa'; } });
+    b.append(h, el('div', { className: 'bar' }, bar), row(btn('1 min', () => api.go(60)), btn('5 min', () => api.go(300)), btn('10 min', () => api.go(600))), row(pause, btn('Parar', () => { end = left = 0; h.textContent = '00:00'; bar.style.width = 0; }, 'no')));
+    const api = {
+      go(s) { total = s * 1000; end = Date.now() + total; left = 0; pause.textContent = 'Pausa'; },
+      tick() {
+        if (!end) return; const ms = Math.max(0, end - Date.now()), s = Math.ceil(ms / 1000), two = n => String(n).padStart(2, '0');
+        h.textContent = (s >= 3600 ? Math.floor(s / 3600) + ':' : '') + two(Math.floor(s / 60) % 60) + ':' + two(s % 60); bar.style.width = ms / total * 100 + '%';
+        if (!ms) { end = 0; for (let i = 0; i < 4; i++) setTimeout(() => beep(880, 1320, .25, .12), i * 350); say('Se acabó el tiempo, ' + who() + '.'); }
+      }
+    };
+    return api;
+  },
+  notas(b) {
+    const t = el('textarea', { value: store.get('notas', ''), placeholder: 'Di: "anota comprar pan"', ariaLabel: 'Notas' }); t.oninput = () => store.set('notas', t.value);
+    b.append(t, row(btn('Borrar notas', () => { t.value = ''; t.oninput(); }, 'no')));
+    return { add(s) { t.value = (t.value ? t.value.trimEnd() + '\n' : '') + '• ' + s; t.oninput(); t.scrollTop = 1e6; } };
+  },
+  foto(b) {
+    const c = el('canvas', { width: 640, height: 480 }), x = c.getContext('2d'); let shot = null, at = 0;
+    const take = btn('Tomar foto', () => shot ? (shot = null, ui()) : api.shoot(), 'go'), keep = btn('Guardar', async () => shot && save('jarvis-foto.jpg', await toBlob(shot)));
+    const ui = () => { take.textContent = shot ? 'Otra' : 'Tomar foto'; keep.hidden = !shot; };
+    b.append(c, row(take, keep)); ui();
+    const api = {
+      shoot() { if (!S.camera) return say('No tengo cámara ahora mismo.'); shot = null; ui(); at = performance.now() + 3000; },
+      tick() {
+        const src = shot || (S.camera && cam.videoWidth ? cam : null);
+        x.fillStyle = '#04101f'; x.fillRect(0, 0, 640, 480);
+        if (!src) { x.fillStyle = '#86b4cf'; x.font = '500 30px "Chakra Petch",sans-serif'; x.textAlign = 'center'; x.fillText('Sin cámara', 320, 250); return; }
+        const w = shot ? shot.width : cam.videoWidth, h = shot ? shot.height : cam.videoHeight, k = Math.max(640 / w, 480 / h);
+        x.save(); if (!shot) { x.translate(640, 0); x.scale(-1, 1); } x.drawImage(src, 320 - w * k / 2, 240 - h * k / 2, w * k, h * k); x.restore();
+        if (at) { const l = at - performance.now(); if (l <= 0) { shot = frame(cam.videoWidth); at = 0; ui(); beep(1500, 1200, .12, .1); } else { x.fillStyle = '#fff'; x.font = '600 160px "Chakra Petch",sans-serif'; x.textAlign = 'center'; x.fillText(Math.ceil(l / 1000), 320, 295); } }
+      }
+    };
+    return api;
+  },
+  sistema(b) {
+    const rows = {}; for (const n of ['Batería', 'Cuadros por segundo', 'Manos detectadas']) { const v = el('span'), s = el('span'); rows[n] = [v, s]; b.append(el('div', { className: 'g' }, el('span', { textContent: n }), v), el('div', { className: 'bar' }, s)); }
+    const set = (n, t, p) => { rows[n][0].textContent = t; rows[n][1].style.width = p + '%'; };
+    return { tick() { set('Batería', batt ? Math.round(batt.level * 100) + ' %' : 'sin dato', batt ? batt.level * 100 : 0); set('Cuadros por segundo', S.camera ? S.fps : '0', S.fps / 30 * 100); set('Manos detectadas', hands.length + ' de 2', hands.length * 50); } };
+  }
+};
+let batt; navigator.getBattery?.().then(b => { batt = b; }, () => {});
+
+/* ---------- punteros: mano, raton y dedo usan lo mismo ---------- */
+const live = new Map(); // id -> accion en curso
+function hit(p) {
+  let e = document.elementFromPoint(p.x, p.y), q = e?.closest('button,a');
+  if (q || !p.hand) return q || e;
+  let best = e?.closest('.panel') ? 14 : 34; // iman hacia botones cercanos para la mano
+  for (const b of stage.querySelectorAll('.panel button,#dock button,#top button')) {
+    const r = b.getBoundingClientRect(), d = Math.hypot(Math.max(r.left - p.x, 0, p.x - r.right), Math.max(r.top - p.y, 0, p.y - r.bottom));
+    if (d < best && !(e?.closest('.panel') && !e.closest('.panel').contains(b)) && !e?.closest('canvas')?._grab) { best = d; q = b; }
+  }
+  return q || e;
+}
+function down(p) {
+  const e = hit(p), a = { x: p.x, y: p.y, lx: p.x, ly: p.y }; live.set(p.id, a);
+  const b = e?.closest('button,a'); if (b) { a.btn = b; return; }
+  const cv = e?.closest('canvas'), pn = e?.closest('.panel')?._panel;
+  if (pn) focus(pn);
+  if (cv?._grab) { a.grab = cv._grab; a.grab.down(p); beep(700, 900); return; }
+  if (pn) { a.panel = pn; pn.holds.set(p.id, { x: p.x, y: p.y }); rebase(pn); beep(700, 900); return; }
+  if (e?.closest('form')) return;
+  if (S.draw) { a.ink = true; return; }
+  a.timer = setTimeout(() => { if (Math.hypot(a.lx - a.x, a.ly - a.y) < 45) radial(a); }, 380);
+}
+function move(p) {
+  const a = live.get(p.id); if (!a) return;
+  if (a.grab) a.grab.move(p);
+  if (a.panel) { a.panel.holds.set(p.id, { x: p.x, y: p.y }); movePanel(a.panel); }
+  if (a.ink) { ink.strokeStyle = C.green; ink.shadowColor = C.green; ink.shadowBlur = 14; ink.lineWidth = 5; ink.lineCap = 'round'; ink.beginPath(); ink.moveTo(a.lx, a.ly); ink.lineTo(p.x, p.y); ink.stroke(); }
+  a.lx = p.x; a.ly = p.y; if (a.menu) aim(a);
+}
+function up(p, cancel) {
+  const a = live.get(p.id); if (!a) return; live.delete(p.id); clearTimeout(a.timer);
+  if (a.btn && p.hand && !cancel && a.btn.isConnected && (hit(p)?.closest?.('button,a') === a.btn || Math.hypot(p.x - a.x, p.y - a.y) < 40)) { beep(900, 1300); a.btn.click(); }
+  a.grab?.up(p);
+  if (a.panel) { a.panel.holds.delete(p.id); rebase(a.panel); if (panels.get(a.panel.id) === a.panel) dropPanel(a.panel); }
+  if (a.menu) { a.menu.remove(); if (a.sel >= 0 && !cancel) run(RADIAL[a.sel][0], a); }
+}
+function radial(a) {
+  a.x = Math.min(W - 140, Math.max(140, a.lx)); a.y = Math.min(H - 140, Math.max(140, a.ly));
+  a.menu = el('div', { className: 'radial' }); a.sel = -1; a.menu.style.left = a.x + 'px'; a.menu.style.top = a.y + 'px';
+  RADIAL.forEach(([id, n], i) => { const t = i / RADIAL.length * 2 * Math.PI - Math.PI / 2, d = el('div', {}, icon(id), n); d.style.left = Math.cos(t) * 94 + 'px'; d.style.top = Math.sin(t) * 94 + 'px'; a.menu.append(d); });
+  stage.append(a.menu); beep(300, 1000, .16); aim(a);
+}
+function aim(a) {
+  const dx = a.lx - a.x, dy = a.ly - a.y, n = RADIAL.length;
+  const sel = Math.hypot(dx, dy) < 42 ? -1 : (Math.round((Math.atan2(dy, dx) + Math.PI / 2) / (2 * Math.PI) * n) + n) % n;
+  if (sel !== a.sel) { a.sel = sel; [...a.menu.children].forEach((d, i) => d.classList.toggle('sel', i === sel)); beep(1200, 1200, .03, .03); }
+}
+function run(id, at) {
+  if (id === 'limpiar') return act.limpiar(); if (id === 'modo') return act.modo(!S.holo); if (id === 'ver') return look();
+  if (id === 'dibujar') return caption(act.dibujar() + (S.draw ? '. Pellizca en el aire para pintar.' : '.'));
+  const fresh = !panels.has(id), p = openPanel(id);
+  if (at && fresh) { p.x = at.x; p.y = at.y; place(p); }
+}
+stage.addEventListener('pointerdown', e => { if (e.button || e.target.closest('button,a,input,textarea,#boot')) return; down({ id: 'm' + e.pointerId, x: e.clientX, y: e.clientY }); });
+addEventListener('pointermove', e => move({ id: 'm' + e.pointerId, x: e.clientX, y: e.clientY }));
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, e => up({ id: 'm' + e.pointerId, x: e.clientX, y: e.clientY }, n === 'pointercancel'));
+stage.addEventListener('wheel', e => { const p = e.target.closest('.panel')?._panel; if (p) { p.s = Math.min(2.4, Math.max(.45, p.s * Math.exp(-e.deltaY / 700))); place(p); } }, { passive: true });
+
+/* ---------- manos ---------- */
+let lm, lastTime = -1, hands = [], hid = 0, fpsN = 0, fpsT = 0;
+class Smooth { // filtro One Euro: firme en quieto, rapido en movimiento
+  go(v, t) {
+    if (this.v === undefined) { this.v = v; this.d = 0; this.t = t; return v; }
+    const dt = Math.max(.001, (t - this.t) / 1000), al = f => 1 / (1 + 1 / (2 * Math.PI * f * dt)); this.t = t;
+    this.d += al(1) * ((v - this.v) / dt - this.d); this.v += al(1.6 + .012 * Math.abs(this.d)) * (v - this.v); return this.v;
+  }
+}
+function track(res, t) {
+  const vw = cam.videoWidth, vh = cam.videoHeight, k = Math.max(W / vw, H / vh);
+  const found = res.landmarks.map(l => l.map(q => ({ x: W / 2 + (.5 - q.x) * vw * k, y: H / 2 + (q.y - .5) * vh * k })));
+  const free = new Set(hands);
+  for (const pts of found) {
+    const d = (a, b) => Math.hypot(pts[a].x - pts[b].x, pts[a].y - pts[b].y), rx = (pts[4].x + pts[8].x) / 2, ry = (pts[4].y + pts[8].y) / 2;
+    let h = null, best = Math.max(W, H) * .3; for (const q of free) { const g = Math.hypot(q.x - rx, q.y - ry); if (g < best) { best = g; h = q; } }
+    if (h) free.delete(h); else { h = { id: 'h' + ++hid, hand: true, fx: new Smooth(), fy: new Smooth() }; hands.push(h); }
+    h.pts = pts; h.seen = t; h.x = h.fx.go(rx, t); h.y = h.fy.go(ry, t);
+    h.ratio = d(4, 8) / Math.max(d(0, 9), d(5, 17) * 1.4, 1);
+    if (!h.pinch && h.ratio < .27) { h.pinch = true; down(h); } else if (h.pinch && h.ratio > .4) { h.pinch = false; up(h); } else move(h);
+  }
+  for (const h of free) if (t - h.seen > 300) { if (h.pinch) up(h, true); h.hot?.classList.remove('hot'); hands.splice(hands.indexOf(h), 1); }
+  for (const h of hands) { const b = hit(h)?.closest?.('button') || null; if (b !== h.hot) { h.hot?.classList.remove('hot'); b?.classList.add('hot'); h.hot = b; } }
+}
+const BONES = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 13, 17, 0], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
+function drawHands(t) {
+  front.clearRect(0, 0, W, H);
+  for (const h of hands) {
+    const col = h.pinch ? C.green : C.blue; front.strokeStyle = col; front.shadowColor = col; front.shadowBlur = 12;
+    if (S.holo) { front.globalAlpha = .4; front.lineWidth = 1.5; for (const b of BONES) { front.beginPath(); b.forEach((i, n) => front[n ? 'lineTo' : 'moveTo'](h.pts[i].x, h.pts[i].y)); front.stroke(); } }
+    front.globalAlpha = 1; front.lineWidth = 3; const r = h.pinch ? 11 : 13 + Math.min(1, h.ratio) * 12; front.beginPath();
+    for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + (calm ? 0 : t / 900); front[i ? 'lineTo' : 'moveTo'](h.x + Math.cos(a) * r, h.y + Math.sin(a) * r); }
+    front.closePath(); front.stroke(); front.fillStyle = col; front.beginPath(); front.arc(h.x, h.y, 4, 0, 7); front.fill();
+  }
+  front.shadowBlur = 0;
+}
+
+/* ---------- nucleo ---------- */
+function reactor(x, cx, cy, R, t, col, f = 1) {
+  if (calm) t = 0; x.save(); x.translate(cx, cy); x.lineCap = 'butt';
+  const arc = (r, w, c, a, n, fill, sp) => { x.lineWidth = w * R / 200; x.strokeStyle = c; x.globalAlpha = a; for (let i = 0; i < n; i++) { const s = t * sp + i / n * 2 * Math.PI; x.beginPath(); x.arc(0, 0, r * R, s, s + 2 * Math.PI / n * fill * f); x.stroke(); } };
+  arc(1, 3, C.blue, .8, 3, .82, .00012); arc(.94, 12, C.blue, .85, 5, .3, -.0002); arc(.86, 2, C.blue, .5, 60, .4, .00005); arc(.77, 5, C.blue, .9, 4, .6, .0004); arc(.68, 2, C.amber, .9, 2, .7, -.0005); arc(.58, 14, col, .3, 12, .75, .0002); arc(.46, 4, col, 1, 3, .75, -.0009);
+  const beat = 1 + (S.speaking ? .16 * Math.sin(t / 70) * Math.sin(t / 190) : S.thinking ? .1 * Math.sin(t / 110) : .03 * Math.sin(t / 700)), r = .3 * R * beat, g = x.createRadialGradient(0, 0, 0, 0, 0, r);
+  g.addColorStop(0, '#fff'); g.addColorStop(.25, col); g.addColorStop(1, 'transparent'); x.globalAlpha = f; x.fillStyle = g; x.beginPath(); x.arc(0, 0, r, 0, 7); x.fill(); x.restore();
+}
+function drawBack(t) {
+  back.clearRect(0, 0, W, H); const col = S.thinking ? C.amber : S.speaking ? C.blue : C.green;
+  if (S.holo) return reactor(back, W < 640 ? 44 : 60, W < 640 ? 102 : 110, 34, t, col);
+  back.strokeStyle = 'rgba(53,182,255,.09)'; back.lineWidth = 1; back.beginPath(); for (let i = W / 2 % 56; i < W; i += 56) { back.moveTo(i, 0); back.lineTo(i, H); } for (let j = 0; j < H; j += 56) { back.moveTo(0, j); back.lineTo(W, j); } back.stroke();
+  reactor(back, W / 2, H * .42, Math.min(W * .36, H * .27), t, col);
+}
+
+/* ---------- bucle ---------- */
+let prev = 0, statT = 0;
+function stats() {
+  const up = Math.floor((Date.now() - S.t0) / 1000), v = { Hora: new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', hour12: false }), Batería: batt ? Math.round(batt.level * 100) + ' %' : 'sin dato', Red: navigator.onLine ? 'conectada' : 'sin red', Procesador: (navigator.hardwareConcurrency || '?') + ' núcleos', Cámara: S.camera ? S.fps + ' fps' : 'apagada', Manos: hands.length + ' de 2', Voz: S.voice ? 'escuchando' : 'apagada', Sesión: Math.floor(up / 60) + ':' + String(up % 60).padStart(2, '0') };
+  $('#stats').replaceChildren(...Object.entries(v).flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
+  const s = $('#state'); s.textContent = !S.camera ? 'Ratón o dedo' : hands.length ? hands.length === 1 ? '1 mano' : '2 manos' : 'Muéstrame las manos'; s.classList.toggle('on', hands.length > 0);
+}
+function loop(t) {
+  requestAnimationFrame(loop); const dt = Math.min(100, t - prev); prev = t;
+  if (!S.awake) return bootDraw(t);
+  if (lm && S.camera && cam.readyState > 1 && cam.currentTime !== lastTime) {
+    lastTime = cam.currentTime; try { track(lm.detectForVideo(cam, t), t); } catch (e) { console.error(e); lm = null; say('Perdí el seguimiento de manos. Recarga la página.'); }
+    fpsN++; if (t - fpsT > 1000) { S.fps = Math.round(fpsN * 1000 / (t - fpsT)); fpsN = 0; fpsT = t; }
+  }
+  for (const p of panels.values()) p.api.tick?.(dt);
+  drawBack(t); drawHands(t); if (t - statT > 500) { statT = t; stats(); }
+}
+function size() {
+  W = stage.clientWidth; H = stage.clientHeight; const r = Math.min(2, devicePixelRatio || 1);
+  for (const x of [back, front, ink]) { x.canvas.width = W * r; x.canvas.height = H * r; x.setTransform(r, 0, 0, r, 0, 0); }
+  for (const p of panels.values()) { p.x = Math.min(W - 40, p.x); p.y = Math.min(H - 60, p.y); place(p); }
+}
+addEventListener('resize', size);
+
+/* ---------- arranque ---------- */
+const ring = $('#ring').getContext('2d'); ring.canvas.width = ring.canvas.height = 420; let bootF = 0, booting = false;
+function bootDraw(t) { bootF += ((booting ? 1 : .3) - bootF) * .03; ring.clearRect(0, 0, 420, 420); reactor(ring, 210, 210, 195, t, C.blue, bootF); }
+function check(name) {
+  const bar = el('span'), em = el('em', { textContent: 'espera' }), li = el('li', {}, name, el('div', { className: 'bar' }, bar), em); $('#checks').append(li);
+  return { p(f) { bar.style.width = f * 100 + '%'; em.textContent = Math.round(f * 100) + ' %'; }, end(ok, text) { bar.style.width = '100%'; li.className = ok ? 'ok' : 'bad'; em.textContent = text; } };
+}
+async function grab(url, size, tick) { // descarga con avance real
+  const r = await fetch(url); if (!r.ok) throw Error(url + ' ' + r.status);
+  const rd = r.body.getReader(), parts = []; let n = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; tick(Math.min(1, n / size)); }
+  return new Blob(parts);
+}
+async function openCamera() {
+  if (S.camera) return;
+  if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(Error('sin API'), { name: 'NotAllowedError' });
+  const st = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } });
+  cam.srcObject = st; await cam.play(); S.camera = true;
+  st.getVideoTracks()[0].onended = () => { S.camera = false; hands = []; say('Se apagó la cámara.'); };
+}
+async function loadHands(ck, cm) {
+  if (lm) { ck.end(true, 'listo'); cm.end(true, 'listo'); return; }
+  const base = new URL('lib/', import.meta.url).href;
+  const { HandLandmarker } = await import(base + 'vision_bundle.mjs');
+  const [, model] = await Promise.all([grab(base + 'vision_wasm_internal.wasm', 9574032, f => ck.p(f)), grab(base + 'hand_landmarker.task', 7819105, f => cm.p(f))]);
+  const buf = new Uint8Array(await model.arrayBuffer());
+  const make = async delegate => HandLandmarker.createFromOptions({ wasmLoaderPath: base + 'vision_wasm_internal.js', wasmBinaryPath: base + 'vision_wasm_internal.wasm' }, { baseOptions: { modelAssetBuffer: buf.slice(), delegate }, runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: .5, minTrackingConfidence: .5 });
+  try { lm = await make('GPU'); } catch (e) { console.warn('GPU no disponible', e); lm = await make('CPU'); }
+  ck.end(true, 'listo'); cm.end(true, 'listo');
+}
+async function wake() {
+  if (booting) return; booting = true;
+  ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); beep(80, 640, 1.2, .08, 'triangle');
+  store.set('who', $('#who').value.trim() || 'señor');
+  $('#intro').hidden = true; $('#intro').style.display = 'none'; $('#checks').replaceChildren(); $('#checks').hidden = false;
+  const [k1, k2, k3, k4] = ['Cámara', 'Motor de visión', 'Modelo de manos', 'Voz'].map(check); let why = '';
+  try { await openCamera(); k1.end(true, 'en línea'); }
+  catch (e) { why = e.name === 'NotFoundError' ? 'No encuentro una cámara. Usa el ratón o el dedo.' : e.name === 'NotReadableError' ? 'Otra app está usando la cámara. Ciérrala y vuelve a entrar.' : 'Sin permiso de cámara. Abre esta página en Chrome, no dentro de la app, y acepta el permiso.'; k1.end(false, 'sin acceso'); }
+  if (S.camera) await loadHands(k2, k3).catch(e => { console.error(e); k2.end(false, 'falló'); k3.end(false, 'falló'); why = 'No pude cargar el seguimiento de manos. Usa el ratón o el dedo.'; });
+  else { k2.end(false, 'sin uso'); k3.end(false, 'sin uso'); }
+  const heard = S.voice || await Promise.race([listen(), new Promise(r => setTimeout(r, 6000, false))]);
+  k4.end(heard, heard ? 'en línea' : 'sin acceso');
+  await new Promise(r => setTimeout(r, 900));
+  S.awake = true; booting = false; $('#boot').classList.add('gone'); stats();
+  say(why || `Bienvenido a casa, ${who()}. Todos los sistemas en línea.`);
+  if (!why && !heard) caption('Sistemas en línea. Sin micrófono: usa las manos o escribe.');
+}
+
+/* ---------- inicio ---------- */
+$('#who').value = who();
+$('#dock').append(...TOOLS.map(([id, n]) => { const b = el('button', { onclick: () => run(id) }, el('i', {}, icon(id)), el('span', { textContent: id === 'modo' ? 'Holo mesa' : n })); b.dataset.id = id; return b; }));
+$('#right').append(...['Holo mesa', 'Hazme un engrane', 'Imprime la figura', 'Pon un timer de 5 minutos', 'Toma una foto', 'Jarvis, ¿qué ves?', 'Jarvis, cuéntame algo del espacio'].map(s => btn(s, () => command(s, true))));
+$('#start').onclick = wake; $('#who').onkeydown = e => { if (e.key === 'Enter') wake(); };
+$('#mode').onclick = () => act.modo(!S.holo);
+$('#mic').onclick = async () => { if (S.voice || wantMic) { wantMic = false; rec?.stop(); S.voice = false; micUI(); } else if (!await listen()) say('No tengo acceso al micrófono aquí. Puedes escribirme.'); };
+$('#ask').onsubmit = e => { e.preventDefault(); const v = $('#q').value.trim(); $('#q').value = ''; if (v) command(v, true); };
+size(); requestAnimationFrame(loop);

@@ -1,0 +1,9 @@
+# Jarvis holo mesa
+
+Página web en español estilo Jarvis: seguimiento de manos con la cámara, paneles holográficos, voz y figuras 3D con archivo STL.
+
+    cd jarvis && python3 -m http.server 8000
+
+Abre `http://localhost:8000` en Chrome. Las preguntas libres y "¿Qué ves?" solo funcionan cuando la página está publicada como artifact en claude.ai; las órdenes de pantalla funcionan en los dos sitios.
+
+`lib/` contiene MediaPipe Tasks Vision 0.10.21 y el modelo Hand Landmarker, de Google, con licencia Apache 2.0.

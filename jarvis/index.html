@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Jarvis holo mesa</title>
+<meta name="claude:search" content="Asistente estilo Jarvis de Iron Man en español. Usa la cámara para seguir las manos: con un pellizco se agarran, mueven y agrandan paneles holográficos, se gira una figura 3D, se dibuja en el aire y se abre un menú circular. También obedece la voz y responde preguntas. Interfaz oscura con azul, verde y ámbar brillante.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#040a14;--ink:#d9f1ff;--dim:#86b4cf;--blue:#35b6ff;--green:#2dff9a;--amber:#ffb02e;--red:#ff4559;--glass:rgba(6,24,46,.8)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.45 "Chakra Petch",system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
+[hidden]{display:none!important}
+#stage{position:fixed;inset:0;touch-action:none;overflow:hidden}
+#cam,#back,#ink,#front{position:absolute;inset:0;width:100%;height:100%}
+#cam{object-fit:cover;transform:scaleX(-1);opacity:0;filter:brightness(.72) saturate(.75);transition:opacity .8s}
+.holo #cam{opacity:1}
+#back,#ink,#front{pointer-events:none}
+#front{z-index:60}
+#shade{position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 180px 30px #020812}
+/* cabecera */
+#top{position:absolute;z-index:20;inset:0 0 auto;display:flex;align-items:center;gap:14px;padding:12px 16px;pointer-events:none}
+#top>*{pointer-events:auto}
+#top b{font-weight:600;font-size:19px}
+#state{color:var(--dim);font-size:14px}
+#state.on{color:var(--green)}
+#top .sp{flex:1;pointer-events:none}
+.pill{min-height:44px;padding:0 14px;border:1px solid var(--blue);background:var(--glass);border-radius:4px;font-size:14px}
+.pill[aria-pressed=true]{border-color:var(--green);color:var(--green)}
+/* laterales del nucleo */
+.side{position:absolute;z-index:5;top:84px;width:250px;transition:opacity .4s,transform .4s}
+.holo .side{opacity:0;pointer-events:none;visibility:hidden}
+#left{left:20px}#right{right:20px}
+.side h2{margin:0 0 8px;font-size:15px;font-weight:600;color:var(--blue)}
+.side dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:7px 12px;font-size:15px}
+.side dt{color:var(--dim)}.side dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+#right button{display:block;width:100%;min-height:44px;margin:0 0 6px;padding:0 12px;text-align:left;border:0;background:linear-gradient(90deg,rgba(53,182,255,.2),rgba(53,182,255,.04));border-radius:3px;font-size:15px}
+/* abajo */
+#bottom{position:absolute;z-index:20;inset:auto 0 0;padding:0 12px 12px;display:grid;justify-items:center;gap:10px;pointer-events:none}
+#bottom>*{pointer-events:auto}
+#say{pointer-events:none;max-width:min(720px,94vw);max-height:32vh;overflow:hidden;text-align:center;font-size:18px;text-shadow:0 1px 8px #000,0 0 2px #000;white-space:pre-wrap}
+#say small{display:block;color:var(--dim);font-size:14px}
+#say a{color:var(--blue);pointer-events:auto;font-size:14px;margin:0 6px}
+#dock{display:flex;gap:8px;justify-content:center}
+#dock button{width:64px;min-height:62px;padding:0;border:0;background:none;font-size:13px;color:var(--ink);text-shadow:0 0 5px #000,0 0 2px #000}
+#dock i{display:grid;place-items:center;width:44px;height:44px;margin:0 auto 2px;border:1.5px solid var(--blue);border-radius:50%;background:var(--glass)}
+svg.ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+button.hot i{background:var(--blue);color:#02101d;box-shadow:0 0 18px var(--blue)}
+@media(hover:hover){button:hover i{background:var(--blue);color:#02101d}}
+#dock button[aria-pressed=true] i{border-color:var(--green);color:var(--green)}
+button.hot:not(#dock button){box-shadow:0 0 0 2px var(--green),0 0 16px var(--green)}
+#ask{display:flex;gap:8px;width:min(480px,94vw)}
+#ask input{flex:1;min-height:44px;padding:0 12px;border:1px solid rgba(53,182,255,.6);border-radius:4px;background:var(--glass);font-size:16px;user-select:text;-webkit-user-select:text}
+#ask input::placeholder{color:var(--dim)}
+/* paneles */
+.panel{position:absolute;left:0;top:0;width:min(300px,80vw);background:var(--glass);border:2px solid var(--blue);border-radius:5px;box-shadow:0 0 26px rgba(53,182,255,.25),inset 0 0 30px rgba(53,182,255,.09);cursor:grab;will-change:transform}
+.panel.big{width:min(390px,86vw)}
+.panel.top{border-color:var(--amber);box-shadow:0 0 26px rgba(255,176,46,.28)}
+.panel.held{border-color:var(--green);box-shadow:0 0 36px rgba(45,255,154,.45);cursor:grabbing}
+.panel>div{animation:pop .35s ease-out}
+@keyframes pop{from{opacity:0;transform:scale(.6)}}
+.panel header{display:flex;align-items:center;justify-content:space-between;padding-left:12px;font-weight:600;font-size:15px;background:linear-gradient(90deg,rgba(53,182,255,.28),transparent)}
+.panel header button{width:44px;height:44px;border:0;background:none}
+.body{padding:10px 12px 12px}
+.body canvas,.body img{display:block;width:100%;border-radius:3px}
+.body textarea{width:100%;height:130px;resize:none;border:0;background:rgba(53,182,255,.08);padding:8px;border-radius:3px;font-size:16px;user-select:text;-webkit-user-select:text}
+.huge{font-size:58px;line-height:1.05;font-weight:600;text-align:center;font-variant-numeric:tabular-nums}
+.sub{text-align:center;color:var(--dim);font-size:15px}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.row button{flex:1 1 auto;min-height:44px;padding:0 10px;border:1px solid var(--blue);border-radius:4px;background:rgba(53,182,255,.14);font-size:14px}
+#picks{display:grid;grid-template-columns:repeat(3,1fr)}
+.row button.go{border-color:var(--green);background:rgba(45,255,154,.2)}
+.row button.no{border-color:var(--red);background:rgba(255,69,89,.2)}
+.row button[aria-pressed=true]{background:var(--blue);color:#02101d}
+.g{display:flex;justify-content:space-between;font-size:15px;margin-top:9px}
+.bar{height:6px;background:rgba(53,182,255,.18);border-radius:3px;overflow:hidden;margin-top:3px}
+.bar span{display:block;height:100%;width:0;background:var(--green)}
+/* menu circular */
+.radial{position:absolute;z-index:40;width:0;height:0;pointer-events:none}
+.radial::before{content:"";position:absolute;width:264px;height:264px;left:-132px;top:-132px;border-radius:50%;background:radial-gradient(circle,transparent 27%,rgba(6,40,72,.88) 28%);border:2px solid var(--blue);animation:pop .2s}
+.radial div{position:absolute;width:76px;margin:-24px 0 0 -38px;text-align:center;font-size:13px}
+.radial svg{display:block;margin:0 auto 1px}
+.radial .sel{color:var(--green);transform:scale(1.2);text-shadow:0 0 12px var(--green)}
+/* arranque */
+#boot{position:absolute;z-index:80;inset:0;background:#02060d;display:grid;place-items:center;overflow:auto;touch-action:auto;transition:opacity .7s}
+#boot.gone{opacity:0;pointer-events:none;visibility:hidden;transition:opacity .7s,visibility 0s .7s}
+#bootin{display:grid;justify-items:center;gap:14px;padding:24px;width:min(460px,100%);text-align:center}
+#ring{width:min(210px,44vh);height:min(210px,44vh)}
+#boot h1{margin:0;font-size:44px;line-height:1.05;font-weight:600}
+#boot p{margin:0;color:var(--dim)}
+#boot label{display:flex;align-items:center;gap:10px;color:var(--dim)}
+#boot input{width:150px;min-height:44px;padding:0 10px;border:0;border-bottom:2px solid var(--blue);background:rgba(53,182,255,.1);font-size:16px;color:var(--ink)}
+#start{min-height:54px;padding:0 34px;border:0;border-radius:4px;background:var(--blue);color:#02101d;font-weight:600;font-size:19px}
+#start:hover{background:#7fd1ff}
+#checks{list-style:none;margin:0;padding:0;width:100%;display:grid;gap:7px;font-size:15px;text-align:left}
+#checks li{display:grid;grid-template-columns:130px 1fr 92px;gap:10px;align-items:center}
+#checks em{font-style:normal;color:var(--dim);text-align:right;font-size:14px}
+#checks .ok em{color:var(--green)}#checks .bad em{color:var(--amber)}#checks .bad .bar span{background:var(--amber)}
+#checks .bar{margin:0}
+@media(max-width:900px){.side{width:200px}#right{display:none}}
+@media(max-width:640px){
+ #left{left:16px;right:16px;top:66px;width:auto}#left h2{display:none}
+ #left dl{grid-template-columns:auto 1fr auto 1fr;font-size:14px}
+ #dock{display:grid;grid-template-columns:repeat(5,1fr);gap:2px;width:100%}#dock button{width:auto;min-height:60px}
+ #state{display:none}#top{gap:8px;padding:10px}.pill{padding:0 10px}
+}
+@media(max-height:560px){#dock button{font-size:0;min-height:46px;width:50px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="cam" playsinline muted></video>
+  <canvas id="back"></canvas><div id="shade"></div><canvas id="ink"></canvas>
+  <div id="top"><b>Jarvis</b><span id="state">En espera</span><span class="sp"></span>
+    <button class="pill" id="mic" aria-pressed="false">Micrófono</button>
+    <button class="pill" id="mode">Holo mesa</button><claude-share></claude-share></div>
+  <section class="side" id="left"><h2>Estado real de tu equipo</h2><dl id="stats"></dl></section>
+  <section class="side" id="right"><h2>Dilo o tócalo</h2></section>
+  <div id="panels"></div>
+  <div id="bottom"><div id="say" aria-live="polite"></div><div id="dock"></div>
+    <form id="ask"><input id="q" autocomplete="off" placeholder="Escríbele a Jarvis" aria-label="Escríbele a Jarvis"><button class="pill">Enviar</button></form></div>
+  <canvas id="front"></canvas>
+  <div id="boot"><div id="bootin">
+    <canvas id="ring"></canvas><h1>J.A.R.V.I.S</h1>
+    <div id="intro" style="display:grid;gap:16px;justify-items:center">
+      <p>Tus manos en la cámara son el ratón. Tu voz da las órdenes.</p>
+      <label>¿Cómo te llamo? <input id="who" maxlength="24" autocomplete="off"></label>
+      <button id="start">Despertar</button>
+      <p style="font-size:14px">Pide cámara y micrófono. Si la página se recarga al aceptar, toca Despertar otra vez. Las manos se detectan en tu equipo.</p>
+    </div>
+    <ul id="checks" hidden></ul>
+  </div></div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
