@@ -47,7 +47,7 @@ function beep(f = 660, f2 = f, d = .09, v = .05, type = 'sine') {
 
 /* ---------- capacidades de claude.ai (null fuera de ahi) ---------- */
 const cap = {};
-for (const n of ['tts', 'sample', 'downloads']) window.claude?.use?.(n).then(v => { cap[n] = v; }, () => {});
+for (const n of ['permissions', 'tts', 'sample', 'downloads']) window.claude?.use?.(n).then(v => { cap[n] = v; }, () => {});
 async function save(filename, blob) {
   if (window.claude?.use) {
     if (!cap.downloads) return say('Aquí no puedo guardar archivos.');
@@ -57,6 +57,62 @@ async function save(filename, blob) {
   const a = el('a', { href: URL.createObjectURL(blob), download: filename }); a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+
+/* ---------- accesos ---------- */
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const ACCESS = [
+  ['camera', 'Cámara', 'Ver tus manos y tomar fotos'], ['speech', 'Micrófono', 'Escuchar tus órdenes'],
+  ['sample', 'Claude', 'Responder preguntas y decir qué ve'], ['tts', 'Voz de Jarvis', 'Hablarte en voz alta'], ['downloads', 'Archivos', 'Guardar fotos y figuras STL']
+];
+async function access(n) { // ok | ask | denied | none | wait
+  if (n === 'camera' && S.camera || n === 'speech' && S.voice) return 'ok';
+  if (n === 'speech' && !SR) return 'none';
+  if (n === 'camera' && !navigator.mediaDevices?.getUserMedia) return 'none';
+  let st; try { st = await cap.permissions?.state(n); } catch { /* sin dato */ }
+  if (st === 'unavailable') return n === 'tts' && window.speechSynthesis ? 'ok' : 'none';
+  if (st === 'denied') return 'denied';
+  if (n === 'camera' || n === 'speech') {
+    if (cap.permissions && st !== 'granted') return 'ask';
+    let q; try { q = (await navigator.permissions.query({ name: n === 'speech' ? 'microphone' : n })).state; } catch { /* navegador sin esta consulta */ }
+    return q === 'denied' ? 'denied' : q === 'granted' ? 'ok' : 'ask';
+  }
+  if (n === 'tts' && window.speechSynthesis) return 'ok';
+  if (!window.claude?.use) return n === 'downloads' ? 'ok' : 'none';
+  if (cap[n] === undefined) return 'wait';
+  if (!cap[n]) return 'none';
+  return st === 'granted' || n === 'downloads' ? 'ok' : 'ask';
+}
+async function request(names) { // un solo aviso para todo lo que falte
+  for (let i = 0; i < 15 && window.claude?.use && cap.permissions === undefined; i++) await wait(100);
+  if (!cap.permissions) return;
+  const need = []; for (const n of names) if (await access(n) === 'ask' && await Promise.resolve(cap.permissions.state(n)).catch(() => '') !== 'granted') need.push(n); // si claude.ai ya lo dio, falta solo el navegador
+  if (!need.length) return;
+  try { sessionStorage.setItem('jarvis.back', '1'); } catch { /* solo es un aviso */ }
+  try { await cap.permissions.request(need); } catch (e) { console.warn('permiso', e); }
+}
+async function allow(n) {
+  await request([n]);
+  if (n === 'camera') { try { await openCamera(); if (S.awake) await loadHands(); } catch (e) { return cameraWhy(e); } }
+  if (n === 'speech' && !S.voice && !await listen()) return 'No tengo acceso al micrófono.';
+  if (n === 'sample' && cap.sample && await access(n) === 'ask') { try { await cap.sample('Responde solo: listo', { modelTier: 'quick' }); okSample = true; } catch { return 'Claude no quedó permitido.'; } }
+  return '';
+}
+let okSample = false;
+const LABEL = { ok: 'Permitido', ask: 'Permitir', denied: 'Bloqueado', none: 'No disponible', wait: 'Revisando' };
+function accessList() {
+  const ul = el('ul', { className: 'access' }), note = el('p', { className: 'note' }), bs = {};
+  for (const [n, name, why] of ACCESS) {
+    bs[n] = el('button', { type: 'button', textContent: 'Revisando', onclick: async () => { note.textContent = 'Acepta el aviso del navegador.'; const m = await allow(n); await draw(); if (m) note.textContent = m; } });
+    ul.append(el('li', {}, el('span', {}, el('strong', { textContent: name }), why), bs[n]));
+  }
+  async function draw() {
+    const st = {}; for (const [n] of ACCESS) { let v = await access(n); if (n === 'sample' && okSample && v === 'ask') v = 'ok'; st[n] = v; bs[n].textContent = LABEL[v]; bs[n].className = v; bs[n].disabled = v !== 'ask' && v !== 'denied'; }
+    note.textContent = st.camera === 'none' || st.speech === 'none' && window.claude?.use ? 'Aquí no se puede usar la cámara o el micrófono (pasa en la app de Claude y en Firefox). Abre este enlace en Chrome.'
+      : Object.values(st).includes('denied') ? 'Para desbloquear: toca el icono junto a la dirección de la página, permite Cámara y Micrófono, y recarga. Revisa también el menú de permisos de este artifact.' : '';
+  }
+  draw(); return { node: el('div', {}, ul, note), draw };
+}
+const cameraWhy = e => e.name === 'NotFoundError' ? 'No encuentro una cámara. Usa el ratón o el dedo.' : e.name === 'NotReadableError' ? 'Otra app está usando la cámara. Ciérrala y vuelve a entrar.' : 'Sin permiso de cámara. Abre Accesos para ver cómo activarla.';
 
 /* ---------- voz de salida ---------- */
 let sayId = 0, muteUntil = 0;
@@ -138,7 +194,7 @@ const act = {
   nota(t) { openPanel('notas').api.add(t); return 'Anotado'; },
   dormir() { S.awake = false; act.limpiar(); act.modo(false); $('#intro').hidden = false; $('#intro').style.display = 'grid'; $('#checks').hidden = true; $('#boot').classList.remove('gone'); return 'Dormido'; }
 };
-const PANEL_WORDS = [['forma', /figura|forma|3d|holograma|modelo/], ['reloj', /reloj/], ['tiempo', /timer|temporizador|cronometro/], ['notas', /notas?\b|bloc/], ['foto', /foto|selfie/], ['sistema', /sistema|diagnostico/], ['dibujar', /dibuj|pizarra/]];
+const PANEL_WORDS = [['accesos', /accesos?\b|permisos?\b/], ['forma', /figura|forma|3d|holograma|modelo/], ['reloj', /reloj/], ['tiempo', /timer|temporizador|cronometro/], ['notas', /notas?\b|bloc/], ['foto', /foto|selfie/], ['sistema', /sistema|diagnostico/], ['dibujar', /dibuj|pizarra/]];
 
 function command(raw, typed) {
   const t = plain(raw); if (!t) return;
@@ -224,8 +280,8 @@ async function look(raw = '¿Qué ves?') {
 
 /* ---------- paneles ---------- */
 const panels = new Map(); let z = 10;
-const NAMES = Object.fromEntries(TOOLS); NAMES.forma = 'Figura 3D'; NAMES.tiempo = 'Temporizador';
-const SLOT = { forma: [.78, .4], reloj: [.18, .24], tiempo: [.18, .55], notas: [.46, .55], foto: [.46, .36], sistema: [.46, .2] };
+const NAMES = Object.fromEntries(TOOLS); NAMES.forma = 'Figura 3D'; NAMES.tiempo = 'Temporizador'; NAMES.accesos = 'Accesos';
+const SLOT = { accesos: [.5, .4], forma: [.78, .4], reloj: [.18, .24], tiempo: [.18, .55], notas: [.46, .55], foto: [.46, .36], sistema: [.46, .2] };
 const btn = (text, on, cls = '') => el('button', { textContent: text, onclick: on, className: cls });
 const row = (...b) => el('div', { className: 'row' }, ...b);
 
@@ -234,7 +290,7 @@ function openPanel(id) {
   const narrow = W < 640, [sx, sy] = SLOT[id], body = el('div', { className: 'body' });
   p = { id, holds: new Map(), s: narrow ? .92 : 1, x: narrow ? W / 2 : W * sx, y: H * (narrow ? .36 : sy) };
   const inner = el('div', {}, el('header', {}, NAMES[id], el('button', { ariaLabel: 'Cerrar ' + NAMES[id], onclick: () => p.close() }, icon('x'))), body);
-  p.el = el('div', { className: 'panel' + (id === 'forma' || id === 'foto' ? ' big' : '') }, inner);
+  p.el = el('div', { className: 'panel' + (id === 'forma' || id === 'foto' || id === 'accesos' ? ' big' : '') }, inner);
   p.el._panel = p;
   p.close = () => { p.api.end?.(); p.el.remove(); panels.delete(id); beep(500, 200); };
   $('#panels').append(p.el); panels.set(id, p);
@@ -379,6 +435,10 @@ const BUILD = {
       }
     };
     return api;
+  },
+  accesos(b) {
+    const a = accessList(); b.append(a.node, row(btn('Permitir todo', async () => { await request(['camera', 'speech', 'sample']); for (const n of ['camera', 'speech']) if (await access(n) !== 'ok' || (n === 'camera' ? !S.camera : !S.voice)) await allow(n); a.draw(); }, 'go')));
+    const iv = setInterval(a.draw, 3000); return { end() { clearInterval(iv); } };
   },
   sistema(b) {
     const rows = {}; for (const n of ['Batería', 'Cuadros por segundo', 'Manos detectadas']) { const v = el('span'), s = el('span'); rows[n] = [v, s]; b.append(el('div', { className: 'g' }, el('span', { textContent: n }), v), el('div', { className: 'bar' }, s)); }
@@ -543,7 +603,8 @@ async function openCamera() {
   cam.srcObject = st; await cam.play(); S.camera = true;
   st.getVideoTracks()[0].onended = () => { S.camera = false; hands = []; say('Se apagó la cámara.'); };
 }
-async function loadHands(ck, cm) {
+const quiet = { p() {}, end() {} };
+async function loadHands(ck = quiet, cm = quiet) {
   if (lm) { ck.end(true, 'listo'); cm.end(true, 'listo'); return; }
   const base = new URL('lib/', import.meta.url).href;
   const { HandLandmarker } = await import(base + 'vision_bundle.mjs');
@@ -558,9 +619,10 @@ async function wake() {
   ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); beep(80, 640, 1.2, .08, 'triangle');
   store.set('who', $('#who').value.trim() || 'señor');
   $('#intro').hidden = true; $('#intro').style.display = 'none'; $('#checks').replaceChildren(); $('#checks').hidden = false;
+  await request(['camera', 'speech', 'sample']);
   const [k1, k2, k3, k4] = ['Cámara', 'Motor de visión', 'Modelo de manos', 'Voz'].map(check); let why = '';
   try { await openCamera(); k1.end(true, 'en línea'); }
-  catch (e) { why = e.name === 'NotFoundError' ? 'No encuentro una cámara. Usa el ratón o el dedo.' : e.name === 'NotReadableError' ? 'Otra app está usando la cámara. Ciérrala y vuelve a entrar.' : 'Sin permiso de cámara. Abre esta página en Chrome, no dentro de la app, y acepta el permiso.'; k1.end(false, 'sin acceso'); }
+  catch (e) { why = cameraWhy(e); k1.end(false, 'sin acceso'); }
   if (S.camera) await loadHands(k2, k3).catch(e => { console.error(e); k2.end(false, 'falló'); k3.end(false, 'falló'); why = 'No pude cargar el seguimiento de manos. Usa el ratón o el dedo.'; });
   else { k2.end(false, 'sin uso'); k3.end(false, 'sin uso'); }
   const heard = S.voice || await Promise.race([listen(), new Promise(r => setTimeout(r, 6000, false))]);
@@ -575,6 +637,10 @@ async function wake() {
 $('#who').value = who();
 $('#dock').append(...TOOLS.map(([id, n]) => { const b = el('button', { onclick: () => run(id) }, el('i', {}, icon(id)), el('span', { textContent: id === 'modo' ? 'Holo mesa' : n })); b.dataset.id = id; return b; }));
 $('#right').append(...['Holo mesa', 'Hazme un engrane', 'Imprime la figura', 'Pon un timer de 5 minutos', 'Toma una foto', 'Jarvis, ¿qué ves?', 'Jarvis, cuéntame algo del espacio'].map(s => btn(s, () => command(s, true))));
+const gate = accessList(); $('#gate').append(gate.node);
+const gateT = setInterval(() => S.awake ? clearInterval(gateT) : booting || gate.draw(), 1500);
+try { if (sessionStorage.getItem('jarvis.back')) { sessionStorage.removeItem('jarvis.back'); $('#hint').textContent = 'Permiso guardado. Toca Despertar para seguir.'; } } catch { /* sin aviso */ }
+$('#perm').onclick = () => openPanel('accesos');
 $('#start').onclick = wake; $('#who').onkeydown = e => { if (e.key === 'Enter') wake(); };
 $('#mode').onclick = () => act.modo(!S.holo);
 $('#mic').onclick = async () => { if (S.voice || wantMic) { wantMic = false; rec?.stop(); S.voice = false; micUI(); } else if (!await listen()) say('No tengo acceso al micrófono aquí. Puedes escribirme.'); };
