@@ -1,4 +1,5 @@
 // Jarvis holo mesa: camara + manos (MediaPipe) + voz + paneles.
+import * as CO from './colombia.js';
 const $ = s => document.querySelector(s);
 const stage = $('#stage'), cam = $('#cam'), ink = $('#ink').getContext('2d');
 const back = $('#back').getContext('2d'), front = $('#front').getContext('2d');
@@ -25,6 +26,7 @@ const ICON = {
   sistema: 'M4 19V9M9 19V5M14 19v-7M19 19V8',
   dibujar: 'M4 20l1-5L16 4l4 4L9 19zM13 7l4 4',
   ver: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12M12 9a3 3 0 100 6 3 3 0 000-6',
+  colombia: 'M12 22s7-7 7-12a7 7 0 10-14 0c0 5 7 12 7 12M12 7a3 3 0 100 6 3 3 0 000-6',
   limpiar: 'M5 7h14M9 7V4h6v3M7 7l1 14h8l1-14',
   modo: 'M12 3a9 9 0 100 18 9 9 0 000-18M12 8a4 4 0 100 8 4 4 0 000-8',
   x: 'M6 6l12 12M18 6L6 18'
@@ -33,8 +35,8 @@ const icon = n => {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ic'); p.setAttribute('d', ICON[n]); s.append(p); return s;
 };
-const TOOLS = [['forma', 'Figura'], ['reloj', 'Reloj'], ['tiempo', 'Timer'], ['notas', 'Notas'], ['foto', 'Foto'], ['sistema', 'Sistema'], ['dibujar', 'Dibujar'], ['ver', '¿Qué ves?'], ['limpiar', 'Limpiar'], ['modo', 'Núcleo']];
-const RADIAL = TOOLS.slice(0, 8);
+const TOOLS = [['forma', 'Figura'], ['reloj', 'Reloj'], ['tiempo', 'Timer'], ['notas', 'Notas'], ['foto', 'Foto'], ['sistema', 'Sistema'], ['dibujar', 'Dibujar'], ['ver', '¿Qué ves?'], ['colombia', 'Colombia'], ['limpiar', 'Limpiar'], ['modo', 'Núcleo']];
+const RADIAL = TOOLS.filter(([id]) => !['sistema', 'limpiar', 'modo'].includes(id));
 
 /* ---------- sonido ---------- */
 let ac;
@@ -139,16 +141,51 @@ function localVoice(text) {
     speechSynthesis.speak(u); setTimeout(done, 2500 + text.length * 95);
   });
 }
+// Frases grabadas con la voz de Jarvis; lo demas lo dice la voz elegida.
+const CLIPS = { 'bienvenido a casa senor todos los sistemas en linea': 'v01',
+  'la holo mesa esta abierta senor': 'v02',
+  'de vuelta al nucleo': 'v03',
+  'mesa limpia': 'v04',
+  'aqui tienes tu figura': 'v05',
+  'abierto': 'v06',
+  'cerrado': 'v07',
+  'anotado': 'v08',
+  'temporizador en marcha': 'v09',
+  'empiezo la simulacion de impresion': 'v10',
+  'simulacion completa senor': 'v11',
+  'se acabo el tiempo senor': 'v12',
+  'sonrie': 'v13',
+  'pellizca y dibuja en el aire': 'v14',
+  'dime senor': 'v15',
+  'dibujo borrado': 'v16',
+  'descansando hasta luego senor': 'v17',
+  'un momento senor': 'v18',
+  'consultando los datos de barranquilla': 'v19',
+  'no pude responder intentalo otra vez': 'v20',
+  'se apago la camara la vuelvo a encender': 'v21',
+  'camara en linea': 'v22',
+  'archivo listo': 'v23',
+  'bienvenido a casa senor': 'v24' };
+const clips = new Map(); let clipNow;
+function loadClips() { for (const f of Object.values(CLIPS)) if (!clips.has(f)) { clips.set(f, null); fetch(new URL('voz/' + f + '.mp3', import.meta.url)).then(r => r.ok ? r.arrayBuffer() : Promise.reject(r.status)).then(b => ac.decodeAudioData(b)).then(a => clips.set(f, a)).catch(e => console.warn('voz', f, e)); } }
+function playClip(text) {
+  const a = clips.get(CLIPS[plain(text)]); if (!a || !ac) return null;
+  return new Promise(done => { clipNow = ac.createBufferSource(); clipNow.buffer = a; clipNow.connect(ac.destination); clipNow.onended = done; clipNow.start(); setTimeout(done, a.duration * 1000 + 600); });
+}
+const VOICES = ['rounded', 'buttery', 'glassy', 'airy', 'equipo'], voice = () => store.get('voz', 'rounded');
+function nextVoice() { store.set('voz', VOICES[(VOICES.indexOf(voice()) + 1) % VOICES.length]); say('Así sueno ahora, ' + who() + '. ¿Te gusta esta voz?'); return 'Voz cambiada'; }
 async function say(text, { heard, sources } = {}) {
   const id = ++sayId;
   caption(text, heard, sources); hush(false); S.speaking = true;
   try {
-    if (cap.tts) await cap.tts.speak(text.slice(0, 1900), { voice: 'rounded' }).catch(e => { if (id === sayId && e?.code !== 'viewer_stopped') return localVoice(text); });
+    const clip = playClip(text);
+    if (clip) await clip;
+    else if (cap.tts && voice() !== 'equipo') await cap.tts.speak(text.slice(0, 1900), { voice: voice() }).catch(e => { if (id === sayId && e?.code !== 'viewer_stopped') return localVoice(text); });
     else await localVoice(text);
   } catch { /* el texto queda en pantalla */ }
   if (id === sayId) { S.speaking = false; muteUntil = performance.now() + (cap.dictation ? 1100 : 500); }
 }
-function hush(end = true) { if (end) { sayId++; S.speaking = false; } try { cap.tts?.stop()?.catch?.(() => {}); window.speechSynthesis?.cancel(); } catch { /* nada que callar */ } }
+function hush(end = true) { if (end) { sayId++; S.speaking = false; } try { clipNow?.stop(); clipNow = null; } catch { /* ya termino */ } try { cap.tts?.stop()?.catch?.(() => {}); window.speechSynthesis?.cancel(); } catch { /* nada que callar */ } }
 
 /* ---------- voz de entrada ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -156,6 +193,7 @@ let rec, wantMic = false, micWhy = '', wired = false, phrase = '', phraseT = 0;
 function micUI(on = S.voice) { S.voice = on; $('#mic').setAttribute('aria-pressed', on); $('#mic').textContent = on ? 'Te escucho' : 'Micrófono'; }
 const MIC = {
   site: 'Chrome tiene bloqueado el micrófono para claude.ai. Toca el icono a la izquierda de la dirección, Permisos, Micrófono, Permitir. Luego recarga.',
+  android: 'El micrófono está bloqueado. Ajustes de la tablet, Aplicaciones, Chrome, Permisos, Micrófono, Permitir. Si ya está permitido: icono junto a la dirección, Restablecer permisos, y recarga.',
   system: 'Android no le da el micrófono a Chrome. Ve a Ajustes, Aplicaciones, Chrome, Permisos, Micrófono, Permitir. Luego recarga.',
   page: 'Esta página tiene el micrófono apagado en claude.ai. Toca los tres puntos junto a "Jarvis holo mesa", busca los permisos y actívalo. Luego recarga.',
   missing: 'No encuentro un micrófono.', inuse: 'Otra app está usando el micrófono. Ciérrala e intenta otra vez.',
@@ -185,6 +223,7 @@ async function micCause(e) { // junta el mensaje de Chrome con el permiso del si
   if (/system/i.test(e.message)) return MIC.system; if (/dismiss/i.test(e.message)) return MIC.closed;
   const fp = document.featurePolicy || document.permissionsPolicy;
   if (fp?.allowsFeature && !fp.allowsFeature('microphone')) return MIC.page;
+  if (ANDROID) return MIC.android;
   return await micSite() === 'denied' ? MIC.site : MIC.system; // el sitio no lo niega: lo niega Android
 }
 function listen() { // llamar directo desde un toque, sin await antes
@@ -262,7 +301,8 @@ const act = {
   nota(t) { openPanel('notas').api.add(t); return 'Anotado'; },
   dormir() { S.awake = false; deaf(); act.limpiar(); act.modo(false); $('#intro').hidden = false; $('#intro').style.display = 'grid'; $('#checks').hidden = true; $('#boot').classList.remove('gone'); return 'Dormido'; }
 };
-const PANEL_WORDS = [['accesos', /accesos?\b|permisos?\b/], ['forma', /figura|forma|3d|holograma|modelo/], ['reloj', /reloj/], ['tiempo', /timer|temporizador|cronometro/], ['notas', /notas?\b|bloc/], ['foto', /foto|selfie/], ['sistema', /sistema|diagnostico/], ['dibujar', /dibuj|pizarra/]];
+const longDay = d => new Date(d + 'T12:00Z').toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+const PANEL_WORDS = [['accesos', /accesos?\b|permisos?\b/], ['forma', /figura|forma|3d|holograma|modelo/], ['colombia', /colombia|barranquilla/], ['reloj', /reloj/], ['tiempo', /timer|temporizador|cronometro/], ['notas', /notas?\b|bloc/], ['foto', /foto|selfie/], ['sistema', /sistema|diagnostico/], ['dibujar', /dibuj|pizarra/]];
 
 function command(raw, typed) {
   const t = plain(raw); if (!t) return;
@@ -282,19 +322,24 @@ function command(raw, typed) {
     if (/(cierra|quita|borra|limpia)\w* ?(todo|la mesa|los paneles)|^limpia$/.test(c)) return ok(act.limpiar, 'Mesa limpia.');
     if (/(borra|limpia|quita).*dibujo/.test(c)) return ok(() => { ink.clearRect(0, 0, W, H); act.dibujar(false); }, 'Dibujo borrado.');
     if (/^(cancela|deten|para)\b.*(impresion|imprimir)/.test(c)) return ok(() => panels.get('forma')?.api.stop(), 'Impresión cancelada.');
-    if (/imprim/.test(c)) return ok(act.imprimir, 'Empiezo la simulación de impresión. Puedes bajar el archivo STL.');
+    if (/imprim/.test(c)) return ok(act.imprimir, 'Empiezo la simulación de impresión.');
     if ((m = c.match(/(\d+|un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|quince|veinte|treinta|media) ?(segundo|minuto|hora)s?/)) && /timer|temporizador|avisa|cuenta|alarma|pon/.test(c)) {
       const n = +m[1] || NUM[m[1]];
       const sec = m[1] === 'media' ? 1800 : n * { segundo: 1, minuto: 60, hora: 3600 }[m[2]];
-      return ok(() => act.timer(sec), 'Timer de ' + m[0] + ' en marcha.');
+      return ok(() => act.timer(sec), 'Temporizador en marcha.');
     }
     if (/^(usa |con |modo )?(una|1) mano$/.test(c)) return ok(() => setHands(1), 'Una mano, más rápido.');
     if (/^(usa |con |modo )?(las )?(dos|2) manos$/.test(c)) return ok(() => setHands(2), 'Dos manos.');
-    if (/que hora es|dime la hora/.test(c)) return ok(() => {}, 'Son las ' + new Date().toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit' }) + '.');
+    if (/(cambia|otra|prueba).*\bvoz\b/.test(c)) return nextVoice();
+    if (/festivo|puente/.test(c) && /proximo|cuando|siguiente|hoy/.test(c)) { const h = CO.nextHoliday(); return ok(() => {}, h.days ? `El próximo festivo es ${h.name}, el ${longDay(h.date)}. ${h.days === 1 ? 'Falta 1 día' : 'Faltan ' + h.days + ' días'}.` : `Hoy es festivo: ${h.name}.`); }
+    if (/carnaval/.test(c) && /cuando|falta/.test(c)) { const k = CO.carnival(); return ok(() => {}, `El Carnaval de Barranquilla va del ${longDay(k.from)} al ${longDay(k.to)}.`); }
+    if (/sol/.test(c) && /sale|pone|amanece|atardece|oculta/.test(c)) { const q = CO.sun(); return ok(() => {}, `En Barranquilla el sol sale a las ${q.rise} y se pone a las ${q.set}.`); }
+    if (/^(actualiza|dame|dime)?.*(datos|resumen) de (barranquilla|colombia)/.test(c)) return ok(() => openPanel('colombia').api.update(), 'Consultando los datos de Barranquilla.');
+    if (/que hora es|dime la hora/.test(c)) return ok(() => {}, 'Son las ' + new Date().toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Bogota' }) + '.');
     if (/toma.*foto|sacame.*foto|^foto$|selfie/.test(c)) return ok(() => openPanel('foto').api.shoot(), 'Sonríe.');
     const close = /^(cierra|quita|deja de)/.test(c), open = /^(abre|abreme|muestra|muestrame|pon|ponme|activa|quiero|saca|vamos a|haz|hazme|crea|dibuja|dibujar)\b/.test(c);
     const shape = Object.keys(SHAPES).find(s => new RegExp('\\b' + s + '\\b').test(c));
-    if (shape && (open || words <= 2)) return ok(() => act.figura(shape), 'Aquí tienes tu ' + shape + '.');
+    if (shape && (open || words <= 2)) return ok(() => act.figura(shape), 'Aquí tienes tu figura.');
     const p = PANEL_WORDS.find(([, r]) => r.test(c));
     if (p && (open || close || words <= 2)) return ok(() => act[close ? 'cerrar' : 'abrir'](p[0]), close ? 'Cerrado.' : p[0] === 'dibujar' ? 'Pellizca y dibuja en el aire.' : 'Abierto.');
   }
@@ -308,10 +353,10 @@ function command(raw, typed) {
 
 /* ---------- cerebro ---------- */
 const chat = [];
-const persona = () => `Eres Jarvis, un asistente con humor seco y elegante. Hablas español. Llamas a la persona "${who()}". Tu respuesta se lee en voz alta: una o dos frases, sin markdown ni emojis. Hora local: ${new Date().toLocaleString('es')}. No controlas aparatos reales ni impresoras: solo esta pantalla. Si no sabes algo, dilo.`;
+const persona = () => `Eres Jarvis, un asistente con humor seco y elegante. Hablas español. Llamas a la persona "${who()}". Tu respuesta se lee en voz alta: una o dos frases, sin markdown ni emojis. La persona está en Barranquilla, Colombia: usa hora de Colombia, pesos colombianos y grados Celsius, y si pregunta por clima, noticias, tránsito o deportes sin decir lugar, es de ahí. Hora local: ${new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' })}. Próximo festivo: ${CO.nextHoliday().name}, ${CO.nextHoliday().date}. No controlas aparatos reales ni impresoras: solo esta pantalla. Si no sabes algo, dilo.`;
 const uiTool = {
   name: 'pantalla', description: 'Cambia la holo mesa. Úsala solo si piden algo de la pantalla.',
-  inputSchema: { type: 'object', properties: { accion: { type: 'string', enum: ['abrir', 'cerrar', 'limpiar', 'holo', 'nucleo', 'figura', 'imprimir', 'timer', 'nota'] }, valor: { type: 'string', description: 'abrir/cerrar: forma, reloj, tiempo, notas, foto, sistema o dibujar. figura: cubo, piramide, esfera, dona, engrane o diamante. timer: segundos. nota: el texto.' } }, required: ['accion'] },
+  inputSchema: { type: 'object', properties: { accion: { type: 'string', enum: ['abrir', 'cerrar', 'limpiar', 'holo', 'nucleo', 'figura', 'imprimir', 'timer', 'nota'] }, valor: { type: 'string', description: 'abrir/cerrar: forma, reloj, tiempo, notas, foto, sistema, colombia o dibujar. figura: cubo, piramide, esfera, dona, engrane o diamante. timer: segundos. nota: el texto.' } }, required: ['accion'] },
   execute({ accion, valor }) { if (accion === 'holo' || accion === 'nucleo') return act.modo(accion === 'holo'); return Object.hasOwn(act, accion) ? act[accion](valor) : 'Acción desconocida'; }
 };
 function brainError(e, heard) {
@@ -322,7 +367,7 @@ async function ask(raw) {
   if (S.thinking) return;
   S.thinking = true; caption('Pensando…', raw); beep(500, 700);
   try {
-    const live = /clima|tiempo hace|noticia|precio|dolar|resultado|quien gano|hoy|ultim|busca/.test(plain(raw)) && (await cap.sample.limits().catch(() => ({}))).webSearch;
+    const live = /clima|lluvia|llueve|llover|temperatura|tiempo hace|noticia|precio|cuesta|dolar|trm|tasa|resultado|marcador|partido|junior|seleccion|quien gano|hoy|manana|ahora|actual|ultim|busca|pico y placa|trafico|transmetro|gasolina|alcald|gobern|president|evento|colombia|barranquilla|atlantico/.test(plain(raw)) && (await cap.sample.limits().catch(() => ({}))).webSearch;
     const msgs = [...chat.slice(-8), { role: 'user', content: raw }];
     msgs[0] = { role: 'user', content: persona() + '\n\n' + msgs[0].content };
     const r = await cap.sample(msgs, { cache: false, ...(live ? { webSearch: true } : { tools: [uiTool] }) });
@@ -350,8 +395,8 @@ async function look(raw = '¿Qué ves?') {
 
 /* ---------- paneles ---------- */
 const panels = new Map(); let z = 10;
-const NAMES = Object.fromEntries(TOOLS); NAMES.forma = 'Figura 3D'; NAMES.tiempo = 'Temporizador'; NAMES.accesos = 'Accesos';
-const SLOT = { accesos: [.5, .4], forma: [.78, .4], reloj: [.18, .24], tiempo: [.18, .55], notas: [.46, .55], foto: [.46, .36], sistema: [.46, .2] };
+const NAMES = Object.fromEntries(TOOLS); NAMES.forma = 'Figura 3D'; NAMES.tiempo = 'Temporizador'; NAMES.accesos = 'Accesos'; NAMES.colombia = 'Colombia y Barranquilla';
+const SLOT = { accesos: [.5, .4], forma: [.78, .4], reloj: [.18, .24], tiempo: [.18, .55], notas: [.46, .55], foto: [.46, .36], sistema: [.46, .2], colombia: [.5, .4] };
 const btn = (text, on, cls = '') => el('button', { textContent: text, onclick: on, className: cls });
 const row = (...b) => el('div', { className: 'row' }, ...b);
 
@@ -360,7 +405,7 @@ function openPanel(id) {
   const narrow = W < 640, [sx, sy] = SLOT[id], body = el('div', { className: 'body' });
   p = { id, holds: new Map(), s: narrow ? .92 : 1, x: narrow ? W / 2 : W * sx, y: H * (narrow ? .36 : sy) };
   const inner = el('div', {}, el('header', {}, NAMES[id], el('button', { ariaLabel: 'Cerrar ' + NAMES[id], onclick: () => p.close() }, icon('x'))), body);
-  p.el = el('div', { className: 'panel' + (id === 'forma' || id === 'foto' || id === 'accesos' ? ' big' : '') }, inner);
+  p.el = el('div', { className: 'panel' + (id === 'forma' || id === 'foto' || id === 'accesos' || id === 'colombia' ? ' big' : '') }, inner);
   p.el._panel = p;
   p.close = () => { p.api.end?.(); p.el.remove(); panels.delete(id); beep(500, 200); };
   $('#panels').append(p.el); panels.set(id, p);
@@ -388,9 +433,15 @@ function movePanel(p) {
   if (b.d && g.d) p.s = Math.min(2.4, Math.max(.45, b.s * g.d / b.d));
   place(p);
 }
+function keep(p) { // que no tape la cabecera ni el dock
+  const roof = 64, floor = H - $('#bottom').offsetHeight + $('#say').offsetHeight, h = p.el.offsetHeight * p.s;
+  if (h < floor - roof + 1) p.y = Math.max(roof + h / 2, Math.min(floor - h / 2, p.y));
+  place(p);
+}
 function dropPanel(p) {
   if (p.holds.size) return;
   if (p.x < 0 || p.x > W || p.y < 0 || p.y > H) return p.close(); // lanzado fuera
+  keep(p);
   beep(520, 380);
 }
 
@@ -511,11 +562,50 @@ const BUILD = {
     const out = el('p', { className: 'test' }); b.append(row(btn('Probar micrófono', () => { if (S.voice) deaf(); micTest(out).then(() => { p.y = Math.min(p.y, H / 2); place(p); }); })), out);
     const iv = setInterval(a.draw, 3000); return { end() { clearInterval(iv); } };
   },
+  colombia(b) {
+    const line = n => { const v = el('span', { textContent: '…' }); b.append(el('div', { className: 'g' }, el('span', { textContent: n }), v)); return v; };
+    const hour = line('Hora de Colombia'), fest = line('Próximo festivo'), sol = line('Sol en Barranquilla'), carn = line('Carnaval');
+    const clima = line('Clima'), trm = line('Dólar (TRM)'), pico = line('Pico y placa'), news = el('div', { className: 'news' }), when = el('p', { className: 'note' });
+    const short = d => new Date(d + 'T12:00Z').toLocaleDateString('es-CO', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+    const link = q => /^https?:\/\//.test(q?.url) ? el('a', { href: q.url, target: '_blank', rel: 'noopener', textContent: String(q.titulo || q.url).slice(0, 110) }) : null;
+    const show = d => {
+      const t = v => typeof v === 'string' && v.trim() ? v.trim().slice(0, 90) : 'sin dato';
+      clima.textContent = t(d.clima); trm.textContent = t(d.trm); pico.textContent = t(d.pico_placa);
+      news.replaceChildren(...[...(d.noticias || []).slice(0, 3)].map(link).filter(Boolean));
+      const src = (d.fuentes || []).slice(0, 3).map((u, i) => link({ url: u, titulo: 'Fuente ' + (i + 1) })).filter(Boolean); if (src.length) news.append(el('div', { className: 'src' }, ...src));
+      when.textContent = 'Actualizado: ' + new Date(d.at).toLocaleString('es-CO', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/Bogota' });
+    };
+    let old; try { old = JSON.parse(store.get('colombia', 'null')); } catch { /* dato viejo ilegible */ }
+    if (old) show(old); else { for (const v of [clima, trm, pico]) v.textContent = 'sin consultar'; when.textContent = 'Toca Actualizar para buscar en internet. Usa un poco de tu cuenta de Claude.'; }
+    const go = btn('Actualizar', () => api.update(), 'go'); b.append(news, when, row(go));
+    let last = '', working = false;
+    const api = {
+      async update() {
+        if (working) return;
+        if (!cap.sample) { when.textContent = 'La búsqueda solo funciona dentro de claude.ai.'; return; }
+        working = true; go.textContent = 'Buscando…'; when.textContent = 'Buscando en internet. Puede tardar hasta un minuto.';
+        try {
+          if (!(await cap.sample.limits()).webSearch) { when.textContent = 'Tu cuenta no permite buscar en internet desde esta página.'; return; }
+          const day = new Date().toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Bogota' });
+          const d = await cap.sample.json(`Hoy es ${day} en Barranquilla, Colombia. Busca en internet datos actuales y responde solo con un objeto JSON: {"clima":"temperatura en °C y estado, máx 8 palabras","trm":"TRM oficial vigente en pesos con su fecha","pico_placa":"pico y placa de hoy en Barranquilla para particulares o taxis, máx 10 palabras","noticias":[{"titulo":"...","url":"https://..."}],"fuentes":["https://..."]}. Tres noticias recientes de Barranquilla o el Atlántico. Pon null en lo que no encuentres con una fuente; no inventes ni uses datos viejos como si fueran de hoy.`, { webSearch: true, cache: false });
+          if (!d || typeof d !== 'object') throw Error('vacio');
+          d.at = Date.now(); store.set('colombia', JSON.stringify(d)); show(d); beep(700, 1100);
+        } catch (e) { when.textContent = e?.code === 'rate_limited' ? 'Llegaste al límite por ahora. Intenta más tarde.' : e?.code === 'not_granted' ? 'Falta permitir Claude en Accesos.' : 'No pude traer los datos. Toca Actualizar otra vez.'; }
+        finally { working = false; go.textContent = 'Actualizar'; }
+      },
+      tick() {
+        const n = new Date(), s = n.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Bogota' }); if (s === last) return; last = s;
+        const h = CO.nextHoliday(n), q = CO.sun(n), k = CO.carnival(n);
+        hour.textContent = s; fest.textContent = h.days ? `${h.name}, ${short(h.date)} (${h.days} d)` : 'Hoy: ' + h.name; sol.textContent = `${q.rise} a ${q.set}`; carn.textContent = `${short(k.from)} al ${short(k.to)}`;
+      }
+    };
+    return api;
+  },
   sistema(b) {
     const rows = {}; for (const n of ['Batería', 'Seguimiento por segundo', 'Manos detectadas']) { const v = el('span'), s = el('span'); rows[n] = [v, s]; b.append(el('div', { className: 'g' }, el('span', { textContent: n }), v), el('div', { className: 'bar' }, s)); }
     const set = (n, t, p) => { rows[n][0].textContent = t; rows[n][1].style.width = p + '%'; };
     const one = btn('', () => { setHands(maxHands > 1 ? 1 : 2); lbl(); }), lbl = () => { one.textContent = maxHands > 1 ? 'Usar 1 mano (más rápido)' : 'Usar 2 manos'; }; lbl();
-    b.append(row(one, btn('Buscar el motor más rápido', () => { store.set('engine', ''); store.set('manos', 2); location.reload(); })));
+    b.append(row(btn('Cambiar voz', nextVoice), one, btn('Buscar el motor más rápido', () => { store.set('engine', ''); store.set('manos', 2); location.reload(); })));
     return { tick() { lbl(); set('Batería', batt ? Math.round(batt.level * 100) + ' %' : 'sin dato', batt ? batt.level * 100 : 0); set('Seguimiento por segundo', S.camera ? S.fps : '0', S.fps / 30 * 100); set('Manos detectadas', hands.length + ' de ' + maxHands, hands.length / maxHands * 100); } };
   }
 };
@@ -573,7 +663,7 @@ function run(id, at) {
   if (id === 'limpiar') return act.limpiar(); if (id === 'modo') return act.modo(!S.holo); if (id === 'ver') return look();
   if (id === 'dibujar') return caption(act.dibujar() + (S.draw ? '. Pellizca en el aire para pintar.' : '.'));
   const fresh = !panels.has(id), p = openPanel(id);
-  if (at && fresh) { p.x = at.x; p.y = at.y; place(p); }
+  if (at && fresh) { p.x = at.x; p.y = at.y; keep(p); }
 }
 stage.addEventListener('pointerdown', e => { if (e.button || e.target.closest('button,a,input,textarea,#boot')) return; down({ id: 'm' + e.pointerId, x: e.clientX, y: e.clientY }); });
 addEventListener('pointermove', e => move({ id: 'm' + e.pointerId, x: e.clientX, y: e.clientY }));
@@ -704,13 +794,21 @@ async function grab(url, size, tick) { // descarga con avance real
   for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; tick(Math.min(1, n / size)); }
   return new Blob(parts);
 }
+let hadCam = false, reviving = false;
+async function revive() { // Android corta la camara al salir de Chrome o si otra app la pide
+  if (reviving || S.camera || !hadCam || document.hidden) return; reviving = true;
+  if (S.awake) say('Se apagó la cámara, la vuelvo a encender.');
+  let err; for (let i = 0; i < 6 && !S.camera && !document.hidden; i++) { await wait(i ? 2500 : 700); try { await openCamera(); } catch (e) { err = e; if (e.name === 'NotAllowedError') break; } }
+  reviving = false; if (S.camera) say('Cámara en línea.'); else if (!document.hidden) caption(err ? cameraWhy(err) : 'No pude encender la cámara. Recarga la página.');
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (S.camera) cam.play().catch(() => {}); revive(); });
 async function openCamera() {
   if (S.camera) return;
   if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(Error('sin API'), { name: 'NotAllowedError' });
   const st = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: lite ? 640 : 1280 }, height: { ideal: lite ? 360 : 720 }, frameRate: { ideal: 30 }, facingMode: 'user' } });
   cam.srcObject = st; await cam.play(); S.camera = true;
   if (cam.requestVideoFrameCallback) { const c = () => { camN++; if (S.camera) cam.requestVideoFrameCallback(c); }; cam.requestVideoFrameCallback(c); }
-  st.getVideoTracks()[0].onended = () => { S.camera = false; hands = []; say('Se apagó la cámara.'); };
+  st.getVideoTracks()[0].onended = () => { S.camera = false; hadCam = true; for (const h of hands) if (h.pinch) up(h, true); hands = []; revive(); };
 }
 const quiet = { p() {}, end() {} };
 function startWorker(base, buf, use) {
@@ -753,7 +851,7 @@ async function loadHands(ck = quiet, cm = quiet) {
 }
 async function wake() {
   if (booting) return; booting = true;
-  ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); beep(80, 640, 1.2, .08, 'triangle');
+  ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); loadClips(); beep(80, 640, 1.2, .08, 'triangle');
   store.set('who', $('#who').value.trim() || 'señor');
   $('#intro').hidden = true; $('#intro').style.display = 'none'; $('#checks').replaceChildren(); $('#checks').hidden = false;
   const ear = S.voice || cap.dictation ? listen() : null; // antes de cualquier await: exige el toque
@@ -768,7 +866,7 @@ async function wake() {
   k4.end(heard, heard ? 'en línea' : 'sin acceso');
   await new Promise(r => setTimeout(r, 900));
   S.awake = true; booting = false; $('#boot').classList.add('gone'); stats();
-  say(why || `Bienvenido a casa, ${who()}. ${heard ? 'Todos los sistemas en línea.' : 'Tus manos están en línea.'}`);
+  say(why || `Bienvenido a casa, ${who()}. ${heard ? 'Todos los sistemas en línea.' : ''}`.trim());
   if (!heard) micBlocked = true;
   if (!why && !heard) caption(micWhy + '\nMientras, toca Micrófono para hablar con el del teclado.');
 }

@@ -7,3 +7,8 @@ Página web en español estilo Jarvis: seguimiento de manos con la cámara, pane
 Abre `http://localhost:8000` en Chrome. Las preguntas libres y "¿Qué ves?" solo funcionan cuando la página está publicada como artifact en claude.ai; las órdenes de pantalla funcionan en los dos sitios.
 
 `lib/` contiene MediaPipe Tasks Vision 0.10.21 y el modelo Hand Landmarker, de Google, con licencia Apache 2.0.
+
+## Colombia y voz
+
+- Panel **Colombia**: hora, festivos, sol y Carnaval se calculan en `colombia.js`. Clima, TRM, pico y placa y noticias se buscan en internet con Claude al tocar Actualizar.
+- Las frases fijas de `voz/` se generaron con ElevenLabs (elevenlabs.io), plan gratuito: uso no comercial y con atribución. No imitan a ningún actor.
